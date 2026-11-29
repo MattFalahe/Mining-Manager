@@ -216,7 +216,12 @@
                         planned <strong>{{ $m['planned'] }}</strong>{{ $m['was_final'] ? ' (final pull)' : '' }},
                         had to be started by {{ $m['deadline'] }}.
                         @if($m['next_running'])
-                            Next: <strong>{{ $m['next'] }}</strong>, already running in game.
+                            Next: <strong>{{ $m['next'] }}</strong>{{ $m['next_is_final'] ? ' (final pull)' : '' }}, already running in game.
+                        @elseif($m['running'])
+                            A drill is already running in game on another timer, chunk due <strong>{{ $m['running'] }}</strong>, so check the planner.
+                            @if($m['next'])
+                                Next planned: <strong>{{ $m['next'] }}</strong>{{ $m['next_is_final'] ? ' (final pull)' : '' }}, start it by {{ $m['next_start_by'] }}.
+                            @endif
                         @elseif($m['next'])
                             Next: <strong>{{ $m['next'] }}</strong>{{ $m['next_is_final'] ? ' (final pull)' : '' }}, start it by {{ $m['next_start_by'] }}.
                         @else

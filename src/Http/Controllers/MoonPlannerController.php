@@ -912,8 +912,9 @@ class MoonPlannerController extends Controller
     /**
      * Missed pulls whose arrival is still ahead, for the note above the
      * calendar: what was missed, when it had to be started by, and the
-     * refinery's next pull that can still happen. The calendar keeps every
-     * missed pull, this only the ones still worth acting on.
+     * refinery's next pull that can still happen or a drill already running
+     * on another timer. The calendar keeps every missed pull, this only the
+     * ones still worth acting on.
      *
      * @return array<int, array>
      */
@@ -934,6 +935,15 @@ class MoonPlannerController extends Controller
                 ? \MiningManager\Services\Moon\MoonPlannerService::startWindow($next->planned_arrival_time)[1]
                 : null;
 
+            // As in the Planned Pull Missed message: a confirmed next pull is
+            // the drill running on plan, anything else running is off it.
+            $running = $next && $next->status === MoonExtractionPlan::STATUS_CONFIRMED
+                ? null
+                : MoonExtraction::where('structure_id', $plan->structure_id)
+                    ->where('status', 'extracting')
+                    ->where('chunk_arrival_time', '>', $now)
+                    ->min('chunk_arrival_time');
+
             return [
                 'moon_name' => $plan->moon_name ?? "Moon {$plan->moon_id}",
                 'structure_name' => $plan->structure_name ?? "Structure {$plan->structure_id}",
@@ -944,6 +954,7 @@ class MoonPlannerController extends Controller
                 'next_is_final' => $next && $next->is_final,
                 'next_running' => $next && $next->status === MoonExtractionPlan::STATUS_CONFIRMED,
                 'next_start_by' => $nextBy ? $nextBy->format('D d M Y H:i') . ' EVE' : null,
+                'running' => $running ? Carbon::parse($running)->format('D d M Y H:i') . ' EVE' : null,
             ];
         })->all();
     }

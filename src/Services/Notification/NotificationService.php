@@ -935,8 +935,9 @@ class NotificationService
      * startable_from, next_is_final), and variant "missed" when nobody
      * started a planned pull in time (missed_pull, start_deadline,
      * missed_was_final, then the next pull that can still happen:
-     * planned_arrival_time, next_is_final, startable_from, start_by; or
-     * running_arrival, or earliest_arrival when nothing is planned).
+     * planned_arrival_time, next_is_final, startable_from, start_by, and
+     * next_running once it is set in game; running_arrival for a drill set
+     * on another timer; earliest_arrival when nothing is planned).
      *
      * @param array $data
      * @return array Result map from send()
@@ -948,11 +949,13 @@ class NotificationService
 
         $data['description'] = $data['description'] ?? match ($data['variant'] ?? null) {
             'missed' => "❌ The pull planned for this refinery was not started in game in time. An extraction runs at least {$minDays} days, so it can no longer arrive on plan. It stays on the Moon Planner, marked missed."
-                . (!empty($data['running_arrival'])
-                    ? ' An extraction is already running on this refinery on another timer, so check the planner.'
-                    : (!empty($data['planned_arrival_time'])
-                        ? ' Set the moon for the next planned pull below instead.'
-                        : ' Nothing else is planned for this refinery: plan its next pull on the Moon Planner.'))
+                . (!empty($data['next_running'])
+                    ? ' The next planned pull below is already running in game.'
+                    : (!empty($data['running_arrival'])
+                        ? ' An extraction is already running on this refinery on another timer, so check the planner.'
+                        : (!empty($data['planned_arrival_time'])
+                            ? ' Set the moon for the next planned pull below instead.'
+                            : ' Nothing else is planned for this refinery: plan its next pull on the Moon Planner.')))
                 . (!empty($data['missed_was_final'])
                     ? " It was marked as the refinery's final pull, so the planner's reminders for this refinery start again. Mark another pull final if it is still winding down."
                     : ''),
@@ -2867,7 +2870,10 @@ class NotificationService
                 'missed' => "❌ The pull planned for " . ($data['structure_name'] ?? 'a refinery') . " at " . ($data['missed_pull'] ?? '?')
                     . " was not started in time" . (!empty($data['planned_arrival_time'])
                         ? ': next pull ' . $data['planned_arrival_time'] . (!empty($data['next_is_final']) ? ' (its final pull)' : '')
-                        : ': nothing else is planned'),
+                            . (!empty($data['next_running']) ? ', already running in game' : '')
+                        : (!empty($data['running_arrival'])
+                            ? ': a drill is already running in game, chunk due ' . $data['running_arrival']
+                            : ': nothing else is planned')),
                 default => "🗓️ Next pull planned for " . ($data['structure_name'] ?? 'this refinery') . " — " . ($data['planned_arrival_time'] ?? 'see planner')
                     . (!empty($data['next_is_final']) ? ' (its final pull)' : '')
                     . (!empty($data['startable_from']) ? ', too far ahead to set up yet: it can be started from ' . $data['startable_from'] : ''),

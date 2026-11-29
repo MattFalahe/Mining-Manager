@@ -3787,13 +3787,15 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li>
                             While its arrival is still ahead, a <em>Missed pulls</em> note at the top of the planner
                             lists it with the refinery's next planned pull and when to start that one by, or says
-                            nothing else is planned.
+                            nothing else is planned. A drill already running in game on another timer is named
+                            there, with when its chunk is due.
                         </li>
                         <li>
                             <strong>Next Extraction Planned</strong> says so once, to the same webhooks, as
                             <strong>Planned Pull Missed</strong>: the pull missed, when it had to be started by, and the
-                            next planned pull with the time to start it by. With nothing else planned it gives the
-                            earliest a chunk could arrive if one were started now.
+                            next planned pull with the time to start it by, or that it is already running in game.
+                            A drill set on another timer is named with its chunk time. With nothing else planned it
+                            gives the earliest a chunk could arrive if one were started now.
                         </li>
                         <li>The planner history records it, with nobody named.</li>
                     </ul>

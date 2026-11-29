@@ -406,7 +406,8 @@ class PlannerReminders
      * MoonPlannerService::markMissed() has marked. One message per refinery,
      * sent as Next Extraction Planned, where the pull was announced: which
      * pull was missed, when it had to be started by, and the refinery's next
-     * pull that can still happen, or that nothing is planned.
+     * pull that can still happen, a drill already running in game, or that
+     * nothing is planned.
      *
      * Each missed pull is announced once, while its arrival is still ahead.
      * A refinery the game has reported destroyed gets nothing; one that has
@@ -471,8 +472,9 @@ class PlannerReminders
             $confirmed = $next && $next->status === MoonExtractionPlan::STATUS_CONFIRMED;
 
             // Somebody may have set the drill on a timer of their own. Then
-            // nothing else can be started until that chunk is in.
-            $running = MoonExtraction::where('structure_id', $structureId)
+            // nothing else can be started until that chunk is in. A confirmed
+            // next pull is the drill running on plan, so it is said as that.
+            $running = $confirmed ? null : MoonExtraction::where('structure_id', $structureId)
                 ->where('status', 'extracting')
                 ->where('chunk_arrival_time', '>', $now)
                 ->min('chunk_arrival_time');
@@ -486,6 +488,7 @@ class PlannerReminders
                 'missed_was_final' => $fresh->contains(fn ($plan) => (bool) $plan->is_final) ? true : null,
                 'planned_arrival_time' => $next ? $next->planned_arrival_time->format('Y-m-d H:i') : null,
                 'next_is_final' => $next && $next->is_final ? true : null,
+                'next_running' => $confirmed ? true : null,
                 'startable_from' => $next && !$confirmed && $nextFrom->gt($now) ? $nextFrom->format('Y-m-d H:i') : null,
                 'start_by' => $next && !$confirmed ? $nextBy->format('Y-m-d H:i') : null,
                 'running_arrival' => $running ? Carbon::parse($running)->format('Y-m-d H:i') : null,
