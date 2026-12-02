@@ -55,6 +55,7 @@ All notable changes to Mining Manager will be documented in this file.
 - `mining.tax_paid`, `mining.tax_overdue` and `mining.tax_written_off` carry a key per change rather than per bill now, so a bill paid again after reopening isn't dropped as a repeat. The topics and their fields are unchanged.
 - Fixed: **`mining.tax_created` went out before the bill was saved.** It was published from inside the bill's database transaction, so a plugin listening for it, HR Manager for one, did its work inside the tax run's transaction and could hear of a bill that was then rolled back. It goes out once the bill is committed now, like every other event. The topic, its fields and its key are unchanged, and a bill that held credit pays off as it is raised is still announced before its `mining.tax_paid`.
 - Fixed: **the mining and tax queries were only offered with Structure Manager installed.** `mining.getCharacterTaxStatus` and `mining.getCharacterRecentMining` read only Mining Manager's own tables, but were registered with Manager Core alongside the Structure Manager alerts. They are registered whenever Manager Core is installed now.
+- **Mining Manager announces itself to Manager Core.** With Manager Core 1.2.1 or newer, its Diagnostics shows which version is installed and when it last checked in, and its Watchdog warns if Mining Manager stops loading or a link to it breaks. With an older Manager Core nothing is sent.
 
 ### Notifications
 
