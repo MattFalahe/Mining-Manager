@@ -103,9 +103,6 @@ class NotificationService
     /** Also reach the webhooks of the corporation that owns the structure. */
     const STRUCTURE_ALERT_WEBHOOK_TYPES = ['extraction_at_risk', 'extraction_lost'];
 
-    /** Types that also go by EVE mail, to the characters they concern. */
-    const MAILED_TYPES = ['tax_reminder', 'tax_invoice', 'tax_overdue', 'event_created', 'event_started', 'event_completed'];
-
     /**
      * Settings manager
      */
@@ -2130,11 +2127,14 @@ class NotificationService
     }
 
     /**
-     * Whether a message of this type would reach somebody if it fired now,
-     * by any channel: Slack, EVE mail for the types that go to characters, or
-     * a webhook bound to it in a scope it is sent to. Unlike reachesAnyone(),
-     * which asks about the Moon Owner Corporation's broadcasts only, this
-     * follows each type's own scoping, for the Plugin Health report.
+     * Whether a message of this type would reach somebody if it fired now:
+     * by Slack, or by a webhook bound to it in a scope it is sent to. Unlike
+     * reachesAnyone(), which asks about the Moon Owner Corporation's
+     * broadcasts only, this follows each type's own scoping, for the Plugin
+     * Health report.
+     *
+     * EVE mail is left out: the channel cannot send yet, so counting it would
+     * hide an alert that reaches nobody.
      */
     public function deliversAnywhere(string $type): bool
     {
@@ -2145,12 +2145,6 @@ class NotificationService
         if ((bool) $this->settings->getSetting('notifications.slack_enabled', false)
             && $this->settings->getSetting('notifications.slack_webhook_url')
             && $this->isTypeEnabledForChannel($type, self::CHANNEL_SLACK)) {
-            return true;
-        }
-
-        if (in_array($type, self::MAILED_TYPES, true)
-            && (bool) $this->settings->getSetting('notifications.evemail_enabled', false)
-            && $this->isTypeEnabledForChannel($type, self::CHANNEL_ESI)) {
             return true;
         }
 
