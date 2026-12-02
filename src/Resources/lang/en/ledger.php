@@ -130,6 +130,7 @@ return [
     'last_30_days' => '30 days',
     'last_12_months' => '12 months',
     'of_billed' => 'of :amount billed',
+    'of_billed_waived' => 'of :amount billed, :waived of it waived',
     'bills_covering' => '{1} :count bill covering these days|[2,*] :count bills covering these days',
     'not_billed_yet' => 'Not billed yet',
     'bills_go_out' => 'The bill for these days goes out on :date',

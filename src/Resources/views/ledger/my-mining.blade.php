@@ -195,7 +195,11 @@
                                     <p>
                                         {{ trans('mining-manager::ledger.tax_paid') }} (ISK)
                                         @if($billsShown > 0)
-                                            <br><small>{{ trans('mining-manager::ledger.of_billed', ['amount' => number_format($stats['total_tax_billed'] ?? 0, 0)]) }}</small>
+                                            @if(($stats['total_tax_waived'] ?? 0) > 0)
+                                                <br><small>{{ trans('mining-manager::ledger.of_billed_waived', ['amount' => number_format($stats['total_tax_billed'] ?? 0, 0), 'waived' => number_format($stats['total_tax_waived'], 0)]) }}</small>
+                                            @else
+                                                <br><small>{{ trans('mining-manager::ledger.of_billed', ['amount' => number_format($stats['total_tax_billed'] ?? 0, 0)]) }}</small>
+                                            @endif
                                         @endif
                                     </p>
                                 </div>

@@ -2671,7 +2671,9 @@ class DiagnosticController extends Controller
                 'status' => $overdueCount === 0 ? 'pass' : 'warning',
                 'count' => $overdueCount,
                 'overdue_records' => $taxRecords->filter(fn($t) => $t->isOverdue())->map(fn($t) => [
-                    'id' => $t->id, 'character_id' => $t->character_id, 'amount_owed' => $t->amount_owed, 'due_date' => $t->due_date?->toDateString(),
+                    'id' => $t->id, 'character_id' => $t->character_id, 'amount_owed' => $t->amount_owed,
+                    // Paid and part waived come off what is late.
+                    'left' => $t->getRemainingBalance(), 'due_date' => $t->due_date?->toDateString(),
                 ])->values()->take(10)->toArray(),
             ];
 

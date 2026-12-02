@@ -250,15 +250,19 @@ class CalculateMonthlyStatisticsCommand extends Command
             ')
             ->first();
 
-        // Tax statistics
+        // Tax statistics. tax_owed is what was billed; the rest count what
+        // was due, so a share waived is neither paid nor owed. Before part
+        // waivers that was the whole bill, so a month worked out again with
+        // --all-history comes out as it did.
+        $due = MiningTax::amountDueSql();
         $taxes = MiningTax::whereIn('character_id', $characterIds)
             ->where('month', $monthStart)
-            ->selectRaw('
+            ->selectRaw("
                 SUM(amount_owed) as tax_owed,
-                SUM(CASE WHEN status = "paid" THEN amount_owed ELSE 0 END) as tax_paid,
-                SUM(CASE WHEN status = "pending" THEN amount_owed ELSE 0 END) as tax_pending,
-                SUM(CASE WHEN status = "overdue" THEN ' . MiningTax::amountDueSql() . ' ELSE 0 END) as tax_overdue
-            ')
+                SUM(CASE WHEN status = 'paid' THEN {$due} ELSE 0 END) as tax_paid,
+                SUM(CASE WHEN status = 'pending' THEN {$due} ELSE 0 END) as tax_pending,
+                SUM(CASE WHEN status = 'overdue' THEN {$due} ELSE 0 END) as tax_overdue
+            ")
             ->first();
 
         // Daily chart data
@@ -340,15 +344,17 @@ class CalculateMonthlyStatisticsCommand extends Command
             ')
             ->first();
 
-        // Tax statistics (still from mining_taxes — not in daily summaries)
+        // Tax statistics (still from mining_taxes — not in daily summaries),
+        // counted the same way as above.
+        $due = MiningTax::amountDueSql();
         $taxes = MiningTax::whereIn('character_id', $characterIds)
             ->where('month', $monthStart)
-            ->selectRaw('
+            ->selectRaw("
                 SUM(amount_owed) as tax_owed,
-                SUM(CASE WHEN status = "paid" THEN amount_owed ELSE 0 END) as tax_paid,
-                SUM(CASE WHEN status = "pending" THEN amount_owed ELSE 0 END) as tax_pending,
-                SUM(CASE WHEN status = "overdue" THEN ' . MiningTax::amountDueSql() . ' ELSE 0 END) as tax_overdue
-            ')
+                SUM(CASE WHEN status = 'paid' THEN {$due} ELSE 0 END) as tax_paid,
+                SUM(CASE WHEN status = 'pending' THEN {$due} ELSE 0 END) as tax_pending,
+                SUM(CASE WHEN status = 'overdue' THEN {$due} ELSE 0 END) as tax_overdue
+            ")
             ->first();
 
         // Daily chart data from daily summaries — one row per day already

@@ -4722,7 +4722,7 @@ function runTaxPipeline() {
         }
         html += '</div>';
 
-        // Step 5: Overdue - controller returns {status, count, overdue_records[{id, character_id, amount_owed, due_date}]}
+        // Step 5: Overdue - controller returns {status, count, overdue_records[{id, character_id, amount_owed, left, due_date}]}
         const step5 = pipe.overdue || {};
         html += `<div class="provider-test-result ${(step5.count || 0) > 0 ? 'error' : 'success'}" style="margin-top: 10px;">
             <h5><i class="fas fa-exclamation-triangle"></i> Step 5: Overdue</h5>
@@ -4733,12 +4733,13 @@ function runTaxPipeline() {
         const overdueRecords = step5.overdue_records || [];
         if (overdueRecords.length > 0) {
             html += `<table class="table table-sm table-dark table-striped" style="font-size: 0.85em;">
-                <thead><tr><th>ID</th><th>Character ID</th><th class="text-right">Amount Owed</th><th>Due Date</th></tr></thead><tbody>`;
+                <thead><tr><th>ID</th><th>Character ID</th><th class="text-right">Amount Owed</th><th class="text-right">Left to Pay</th><th>Due Date</th></tr></thead><tbody>`;
             overdueRecords.forEach(item => {
                 html += `<tr>
                     <td>${item.id || 'N/A'}</td>
                     <td>${item.character_id || 'N/A'}</td>
                     <td class="text-right">${fmtISK(item.amount_owed)} ISK</td>
+                    <td class="text-right">${fmtISK(item.left ?? item.amount_owed)} ISK</td>
                     <td>${item.due_date || 'N/A'}</td>
                 </tr>`;
             });
@@ -5314,7 +5315,7 @@ function runAnalyticsDiagnostic() {
             html += `<div class="provider-test-result success" style="margin-top: 10px;">
                 <h5><i class="fas fa-calendar"></i> Monthly Statistics</h5>
                 <table class="table table-sm table-dark table-striped" style="font-size: 0.85em;">
-                    <thead><tr><th>Period</th><th class="text-right">Total Value</th><th class="text-right">Tax Owed</th><th class="text-right">Mining Days</th><th>Closed</th></tr></thead><tbody>`;
+                    <thead><tr><th>Period</th><th class="text-right">Total Value</th><th class="text-right">Tax Billed</th><th class="text-right">Mining Days</th><th>Closed</th></tr></thead><tbody>`;
             monthlyStats.forEach(m => {
                 html += `<tr>
                     <td>${m.year || '?'}-${String(m.month || '?').padStart(2, '0')}</td>

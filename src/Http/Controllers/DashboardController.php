@@ -1702,6 +1702,8 @@ class DashboardController extends Controller
                 'remaining' => round($bills->sum(fn ($bill) => $bill->getRemainingBalance()), 2),
                 'billed' => round($bills->sum(fn ($bill) => (float) $bill->amount_owed), 2),
                 'paid' => round($bills->sum(fn ($bill) => (float) $bill->amount_paid), 2),
+                // Otherwise billed less paid would not match what is left.
+                'waived' => round($bills->sum(fn ($bill) => $bill->getPartWaived()), 2),
             ];
         } catch (\Exception $e) {
             // A missing banner is better than a dashboard that will not load.

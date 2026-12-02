@@ -571,6 +571,7 @@ return [
     'banner_one_bill' => ':amount ISK to pay for :period, due :due.',
     'banner_many_bills' => ':amount ISK to pay across :count bills. The oldest is for :period, due :due.',
     'banner_part_paid' => 'Part paid: :paid ISK of the :owed ISK billed has already been received.',
+    'banner_part_waived' => 'Part waived: :waived ISK of the :owed ISK billed will not be collected.',
     'banner_pay_now' => 'Pay now',
 
     // An invoice's breakdown: only what it taxed

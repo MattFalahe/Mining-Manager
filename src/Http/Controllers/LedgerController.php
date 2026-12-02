@@ -294,6 +294,8 @@ class LedgerController extends Controller
         $taxBilled = (float) $bills->sum('amount_owed');
         $paidTaxAmount = (float) $bills->sum('amount_paid');
         $leftToPay = (float) $bills->sum(fn ($bill) => $bill->getRemainingBalance());
+        // Waived on bills still collected for the rest; bills let off whole are left out above.
+        $taxWaived = (float) $bills->sum(fn ($bill) => $bill->getPartWaived());
 
         // Estimated tax: daily summaries first, then the raw ledger. When both
         // say nothing is due, nothing is: mining can be untaxed (exempt, a 0%
@@ -325,6 +327,7 @@ class LedgerController extends Controller
             'estimated_tax_this_month' => $estimatedTax,
             'total_tax_billed' => $taxBilled,
             'total_tax_paid' => $paidTaxAmount,
+            'total_tax_waived' => $taxWaived,
             'tax_outstanding' => $leftToPay,
             'bills_covering' => $bills->count(),
             'next_payment' => $this->nextPayment($characterIds),
@@ -482,6 +485,7 @@ class LedgerController extends Controller
             'estimated_tax_this_month' => 0,
             'total_tax_billed' => 0,
             'total_tax_paid' => 0,
+            'total_tax_waived' => 0,
             'tax_outstanding' => 0,
             'bills_covering' => 0,
             'next_payment' => ['overdue_count' => 0, 'overdue_amount' => 0.0, 'next' => null],

@@ -224,6 +224,12 @@
                             <td><strong>Amount Paid:</strong></td>
                             <td>{{ number_format($incident->miningTax->amount_paid, 2) }} ISK</td>
                         </tr>
+                        @if($incident->miningTax->isPartWaived())
+                        <tr>
+                            <td><strong>Waived:</strong></td>
+                            <td>{{ trans('mining-manager::taxes.part_waived_line', ['share' => $incident->miningTax->getPartWaivedShare(), 'amount' => number_format($incident->miningTax->getPartWaived(), 2)]) }}</td>
+                        </tr>
+                        @endif
                         <tr>
                             <td><strong>Remaining Balance:</strong></td>
                             <td class="text-danger">{{ number_format($incident->miningTax->getRemainingBalance(), 2) }} ISK</td>
