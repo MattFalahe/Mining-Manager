@@ -180,6 +180,8 @@ final class SettingsRegistry
         'notifications.slack_legacy_last_success_at' => self::STATE,
         'notifications.slack_legacy_last_failure_at' => self::STATE,
         'notifications.slack_legacy_last_error' => self::STATE,
+        'notifications.plugin_health_fingerprint' => self::STATE,
+        'notifications.plugin_health_sent_at' => self::STATE,
         'settings.transferred_at' => self::STATE,
         'settings.transfer_report' => self::STATE,
         'settings.valuation_before_transfer' => self::STATE,

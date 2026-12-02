@@ -275,6 +275,15 @@
                         'has_user_ping' => false,
                         'has_show_amount' => false,
                     ],
+                    'plugin_health' => [
+                        'label' => 'Plugin Health Report',
+                        'icon' => 'fas fa-heartbeat text-info',
+                        'desc' => 'One list of what is keeping alerts from reaching people: alerts switched on but bound to no webhook, alerts that need Manager Core or Structure Manager while bound here, and webhooks whose last delivery failed. Checked daily, sent when the list changes and weekly while anything is left, with one all-clear once it empties. Goes to every webhook that takes it, whatever its corporation. Never by EVE mail. Standalone.',
+                        'scope' => 'general',
+                        'has_role_ping' => true,
+                        'has_user_ping' => false,
+                        'has_show_amount' => false,
+                    ],
                 ],
             ],
             'Theft Detection' => [
@@ -752,6 +761,7 @@
                         'tax_outstanding_digest' => ['label' => 'Outstanding Mining Tax (digest)', 'icon' => 'fas fa-clipboard-list text-warning'],
                         'price_provider' => ['label' => 'Price Provider Trouble', 'icon' => 'fas fa-coins text-danger'],
                         'moon_scan_missing' => ['label' => 'Moon Scan Missing', 'icon' => 'fas fa-satellite-dish text-warning'],
+                        'plugin_health' => ['label' => 'Plugin Health Report', 'icon' => 'fas fa-heartbeat text-info'],
                         'theft_detected' => ['label' => 'Theft Detected', 'icon' => 'fas fa-exclamation-triangle text-warning'],
                         'critical_theft' => ['label' => 'Critical Theft', 'icon' => 'fas fa-skull-crossbones text-danger'],
                         'active_theft' => ['label' => 'Active Theft', 'icon' => 'fas fa-bolt text-danger'],

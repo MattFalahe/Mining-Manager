@@ -14,6 +14,7 @@ use MiningManager\Console\Commands\GenerateReportsCommand;
 use MiningManager\Console\Commands\VerifyWalletPaymentsCommand;
 use MiningManager\Console\Commands\SendTaxRemindersCommand;
 use MiningManager\Console\Commands\SendOutstandingDigestCommand;
+use MiningManager\Console\Commands\PluginHealthCommand;
 use MiningManager\Console\Commands\UpdateMoonExtractionsCommand;
 use MiningManager\Console\Commands\CheckExtractionArrivalsCommand;
 use MiningManager\Console\Commands\BackfillExtractionHistoryCommand;
@@ -152,6 +153,7 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
                 VerifyWalletPaymentsCommand::class,
                 SendTaxRemindersCommand::class,
                 SendOutstandingDigestCommand::class,
+                PluginHealthCommand::class,
                 UpdateMoonExtractionsCommand::class,
                 CheckExtractionArrivalsCommand::class,
                 DetectJackpotsCommand::class,

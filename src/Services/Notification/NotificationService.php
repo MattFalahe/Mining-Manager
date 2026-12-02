@@ -33,6 +33,7 @@ use Exception;
  *  - Moon: moon_ready (chunk arrival), jackpot_detected
  *  - Theft: theft_detected, critical_theft, active_theft, incident_resolved
  *  - Report: report_generated
+ *  - Plugin health: price_provider, moon_scan_missing, plugin_health
  *  - Custom (ad-hoc message)
  *
  * Consolidated from an earlier two-dispatcher design (NotificationService
@@ -62,6 +63,7 @@ class NotificationService
     const TYPE_PRICE_PROVIDER = 'price_provider';
     const TYPE_MOON_SCAN_MISSING = 'moon_scan_missing';
     const TYPE_SETTINGS_MOVED = 'settings_moved';
+    const TYPE_PLUGIN_HEALTH = 'plugin_health';
     const TYPE_EVENT_CREATED = 'event_created';
     const TYPE_EVENT_STARTED = 'event_started';
     const TYPE_EVENT_COMPLETED = 'event_completed';
@@ -88,6 +90,21 @@ class NotificationService
     const TYPE_INCIDENT_RESOLVED = 'incident_resolved';
     const TYPE_REPORT_GENERATED = 'report_generated';
     const TYPE_CUSTOM = 'custom';
+
+    /** Webhook switches that reach every bound webhook, whatever its scope. */
+    const GLOBAL_WEBHOOK_TYPES = ['report_generated', 'plugin_health'];
+
+    /** Also reach the webhooks of the miner's own corporation. */
+    const INDIVIDUAL_TAX_WEBHOOK_TYPES = ['tax_reminder', 'tax_invoice', 'tax_overdue'];
+
+    /** Also reach the webhooks of the event's corporation, or of every home corporation. */
+    const EVENT_WEBHOOK_TYPES = ['event_created', 'event_started', 'event_completed', 'event_review'];
+
+    /** Also reach the webhooks of the corporation that owns the structure. */
+    const STRUCTURE_ALERT_WEBHOOK_TYPES = ['extraction_at_risk', 'extraction_lost'];
+
+    /** Types that also go by EVE mail, to the characters they concern. */
+    const MAILED_TYPES = ['tax_reminder', 'tax_invoice', 'tax_overdue', 'event_created', 'event_started', 'event_completed'];
 
     /**
      * Settings manager
@@ -408,6 +425,83 @@ class NotificationService
     public function sendSettingsMoved(array $data): array
     {
         return $this->send(self::TYPE_SETTINGS_MOVED, [], $data);
+    }
+
+    /**
+     * The Plugin Health report: what this install needs and what cannot reach
+     * anybody, or the all-clear when the list has emptied. See PluginHealth.
+     *
+     * @param array<int, array<string, string>> $findings
+     */
+    public function sendPluginHealth(array $findings): array
+    {
+        $needsDecision = array_filter($findings, fn ($f) => ($f['severity'] ?? '') === PluginHealth::SEVERITY_CONFIG);
+
+        return $this->send(self::TYPE_PLUGIN_HEALTH, [], [
+            'findings' => array_values($findings),
+            'count' => count($findings),
+            'needs_decision' => $needsDecision !== [],
+            'description' => match (true) {
+                $findings === [] => 'Everything Mining Manager was waiting on has been dealt with.',
+                $needsDecision !== [] => 'Something here is waiting on an admin decision.',
+                default => 'Nothing here is urgent, but these are not doing what you would expect.',
+            },
+        ]);
+    }
+
+    private function pluginHealthTitle(array $data): string
+    {
+        // A preview with no report behind it gets the type's name.
+        if (!isset($data['count'])) {
+            return '🩺 Mining Manager Health';
+        }
+
+        $count = (int) $data['count'];
+
+        return $count === 0
+            ? '✅ Mining Manager: nothing outstanding'
+            : '🩺 Mining Manager health: ' . $count . ' ' . ($count === 1 ? 'thing' : 'things') . ' to look at';
+    }
+
+    /**
+     * Green for the all-clear, amber while a decision waits on an admin,
+     * indigo for the rest: news about the plugin itself, not an alarm.
+     */
+    private function pluginHealthColour(array $data): int
+    {
+        if ((int) ($data['count'] ?? 0) === 0) {
+            return 0x2ECC71;
+        }
+
+        return !empty($data['needs_decision']) ? 0xE0A800 : 0x667EEA;
+    }
+
+    /**
+     * One field per finding, as many as an embed takes. Where to fix it goes
+     * under each, so the message can be acted on without opening the plugin
+     * to find out.
+     */
+    private function pluginHealthFields(array $data, bool $slack): array
+    {
+        $fields = [];
+
+        foreach (array_slice($data['findings'] ?? [], 0, 10) as $finding) {
+            $prefix = ($finding['severity'] ?? '') === PluginHealth::SEVERITY_CONFIG ? '⚙️' : '⚠️';
+            $value = (string) ($finding['detail'] ?? '');
+
+            if (!empty($finding['action'])) {
+                $value .= "\n" . ($slack ? '*Where:* ' : '**Where:** ') . $finding['action'];
+            }
+
+            $title = $prefix . ' ' . ($finding['title'] ?? 'Finding');
+            $value = mb_substr($value, 0, 1024);
+
+            $fields[] = $slack
+                ? ['title' => $title, 'value' => $value, 'short' => false]
+                : ['name' => mb_substr($title, 0, 256), 'value' => $value, 'inline' => false];
+        }
+
+        return $fields;
     }
 
     /**
@@ -1369,6 +1463,7 @@ class NotificationService
             'tax_outstanding_digest' => self::TYPE_TAX_OUTSTANDING_DIGEST,
             'price_provider' => self::TYPE_PRICE_PROVIDER,
             'moon_scan_missing' => self::TYPE_MOON_SCAN_MISSING,
+            'plugin_health' => self::TYPE_PLUGIN_HEALTH,
             'event_created' => self::TYPE_EVENT_CREATED,
             'event_started' => self::TYPE_EVENT_STARTED,
             'event_completed' => self::TYPE_EVENT_COMPLETED,
@@ -1834,6 +1929,7 @@ class NotificationService
             self::TYPE_TAX_OUTSTANDING_DIGEST => 'tax_outstanding_digest',
             self::TYPE_PRICE_PROVIDER => 'price_provider',
             self::TYPE_MOON_SCAN_MISSING => 'moon_scan_missing',
+            self::TYPE_PLUGIN_HEALTH => 'plugin_health',
             self::TYPE_EVENT_CREATED => 'event_created',
             self::TYPE_EVENT_STARTED => 'event_started',
             self::TYPE_EVENT_COMPLETED => 'event_completed',
@@ -1877,7 +1973,7 @@ class NotificationService
     {
         // Never by EVE mail, which goes to characters, not to the people
         // looking after the plugin.
-        if ($type === self::TYPE_EVENT_REVIEW && $channel === self::CHANNEL_ESI) {
+        if (in_array($type, [self::TYPE_EVENT_REVIEW, self::TYPE_PLUGIN_HEALTH], true) && $channel === self::CHANNEL_ESI) {
             return false;
         }
 
@@ -1897,6 +1993,7 @@ class NotificationService
             self::TYPE_TAX_OUTSTANDING_DIGEST => 'tax_outstanding_digest',
             self::TYPE_PRICE_PROVIDER => 'price_provider',
             self::TYPE_MOON_SCAN_MISSING => 'moon_scan_missing',
+            self::TYPE_PLUGIN_HEALTH => 'plugin_health',
             self::TYPE_EVENT_CREATED => 'event_created',
             self::TYPE_EVENT_STARTED => 'event_started',
             self::TYPE_EVENT_COMPLETED => 'event_completed',
@@ -1971,8 +2068,20 @@ class NotificationService
             return true;
         }
 
-        return $this->hasAnyEnabledWebhook()
-            && $this->getMoonOwnerScopedWebhooks($this->webhookSwitch($type))->isNotEmpty();
+        if (!$this->hasAnyEnabledWebhook()) {
+            return false;
+        }
+
+        // Install-wide, so any webhook bound to it counts, whatever its scope.
+        if ($type === self::TYPE_PLUGIN_HEALTH) {
+            try {
+                return \MiningManager\Models\WebhookConfiguration::enabled()->forEvent($type)->exists();
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+
+        return $this->getMoonOwnerScopedWebhooks($this->webhookSwitch($type))->isNotEmpty();
     }
 
     /**
@@ -2018,6 +2127,160 @@ class NotificationService
     protected function webhookSwitch(string $type): string
     {
         return $type === self::TYPE_MOON_READY ? 'moon_arrival' : $type;
+    }
+
+    /**
+     * Whether a message of this type would reach somebody if it fired now,
+     * by any channel: Slack, EVE mail for the types that go to characters, or
+     * a webhook bound to it in a scope it is sent to. Unlike reachesAnyone(),
+     * which asks about the Moon Owner Corporation's broadcasts only, this
+     * follows each type's own scoping, for the Plugin Health report.
+     */
+    public function deliversAnywhere(string $type): bool
+    {
+        if (!$this->isTypeGloballyEnabled($type)) {
+            return false;
+        }
+
+        if ((bool) $this->settings->getSetting('notifications.slack_enabled', false)
+            && $this->settings->getSetting('notifications.slack_webhook_url')
+            && $this->isTypeEnabledForChannel($type, self::CHANNEL_SLACK)) {
+            return true;
+        }
+
+        if (in_array($type, self::MAILED_TYPES, true)
+            && (bool) $this->settings->getSetting('notifications.evemail_enabled', false)
+            && $this->isTypeEnabledForChannel($type, self::CHANNEL_ESI)) {
+            return true;
+        }
+
+        $switch = $this->webhookSwitch($type);
+        $widerScope = array_merge(
+            self::GLOBAL_WEBHOOK_TYPES,
+            self::INDIVIDUAL_TAX_WEBHOOK_TYPES,
+            self::EVENT_WEBHOOK_TYPES,
+            self::STRUCTURE_ALERT_WEBHOOK_TYPES
+        );
+
+        try {
+            $query = \MiningManager\Models\WebhookConfiguration::enabled()->forEvent($switch);
+
+            if (!in_array($switch, $widerScope, true)) {
+                $moonOwnerCorpId = $this->settings->getTaxProgramCorporationId();
+                $query->where(function ($query) use ($moonOwnerCorpId) {
+                    $query->whereNull('corporation_id');
+                    if ($moonOwnerCorpId !== null) {
+                        $query->orWhere('corporation_id', $moonOwnerCorpId);
+                    }
+                });
+            }
+
+            return $query->exists();
+        } catch (\Throwable $e) {
+            // Unable to tell is not the same as nobody, and a health report
+            // that cries wolf gets ignored.
+            return true;
+        }
+    }
+
+    /**
+     * Every type a webhook can be bound to, by category, with the label the
+     * settings pages use and the companion plugins it cannot fire without.
+     * The Routing Map draws from it and the Plugin Health report checks it,
+     * so the two cannot disagree about what exists.
+     *
+     * @return array<string, array{label: string, icon: string, types: array<string, array<string, mixed>>}>
+     */
+    public static function routeCategories(): array
+    {
+        return [
+            'tax' => [
+                'label' => 'Tax notifications',
+                'icon'  => 'fas fa-coins',
+                'types' => [
+                    'tax_generated'    => ['label' => 'Mining Taxes Summary',     'col' => 'notify_tax_generated'],
+                    'tax_announcement' => ['label' => 'New Invoices Announcement','col' => 'notify_tax_announcement'],
+                    'tax_reminder'     => ['label' => 'Tax Payment Reminder',     'col' => 'notify_tax_reminder'],
+                    'tax_invoice'      => ['label' => 'Tax Invoice Created',      'col' => 'notify_tax_invoice', 'role_blocked' => true],
+                    'tax_overdue'      => ['label' => 'Tax Payment Overdue',      'col' => 'notify_tax_overdue'],
+                ],
+            ],
+            'event' => [
+                'label' => 'Event notifications',
+                'icon'  => 'fas fa-calendar',
+                'types' => [
+                    'event_created'   => ['label' => 'Mining Event Created',   'col' => 'notify_event_created'],
+                    'event_started'   => ['label' => 'Mining Event Started',   'col' => 'notify_event_started'],
+                    'event_completed' => ['label' => 'Mining Event Completed', 'col' => 'notify_event_completed'],
+                    'event_review'    => ['label' => 'Event Review',           'col' => 'notify_event_review'],
+                ],
+            ],
+            'moon' => [
+                'label' => 'Moon notifications',
+                'icon'  => 'fas fa-moon',
+                'types' => [
+                    // Moon Ready's webhook switch kept its original name.
+                    'moon_ready'          => ['label' => 'Moon Chunk Ready',                'col' => 'notify_moon_arrival'],
+                    'jackpot_detected'    => ['label' => 'Jackpot Detected',                'col' => 'notify_jackpot_detected'],
+                    'moon_chunk_unstable' => ['label' => 'Moon Chunk Unstable',             'col' => 'notify_moon_chunk_unstable'],
+                    'extraction_started'  => ['label' => 'Extraction Started',              'col' => 'notify_extraction_started'],
+                    'next_extraction_planned' => ['label' => 'Next Extraction Planned',     'col' => 'notify_next_extraction_planned'],
+                    'schedule_mismatch'   => ['label' => 'Moon Scheduled Off-Plan',        'col' => 'notify_schedule_mismatch'],
+                    'refinery_gone' => ['label' => 'Refinery Gone (planned pulls removed)', 'col' => 'notify_refinery_gone'],
+                    'extraction_cancelled' => ['label' => 'Moon Extraction Cancelled', 'col' => 'notify_extraction_cancelled'],
+                    'moon_not_rescheduled' => ['label' => 'Moon Not Rescheduled (reminder)', 'col' => 'notify_moon_not_rescheduled'],
+                    'schedule_needs_filling' => ['label' => 'Moons Need Planning (one list)', 'col' => 'notify_schedule_needs_filling'],
+                    'tax_outstanding_digest' => ['label' => 'Outstanding Mining Tax (digest)', 'col' => 'notify_tax_outstanding_digest'],
+                    'extraction_at_risk'  => ['label' => 'Extraction at Risk (MC+SM)',      'col' => 'notify_extraction_at_risk',  'requires_mc' => true, 'requires_sm' => true],
+                    'extraction_lost'     => ['label' => 'Extraction Lost (MC+SM)',         'col' => 'notify_extraction_lost',     'requires_mc' => true, 'requires_sm' => true],
+                    'metenox_cargo_full'  => ['label' => 'Metenox Cargo Bay Full',          'col' => 'notify_metenox_cargo_full'],
+                ],
+            ],
+            'health' => [
+                'label' => 'Plugin health',
+                'icon'  => 'fas fa-heartbeat',
+                'types' => [
+                    'price_provider'    => ['label' => 'Price Provider Trouble', 'col' => 'notify_price_provider'],
+                    'moon_scan_missing' => ['label' => 'Moon Scan Missing',      'col' => 'notify_moon_scan_missing'],
+                    'plugin_health'     => ['label' => 'Plugin Health Report',   'col' => 'notify_plugin_health'],
+                ],
+            ],
+            'theft' => [
+                'label' => 'Theft detection',
+                'icon'  => 'fas fa-user-secret',
+                'types' => [
+                    'theft_detected'    => ['label' => 'Theft Detected',           'col' => 'notify_theft_detected'],
+                    'critical_theft'    => ['label' => 'Critical Theft',           'col' => 'notify_critical_theft'],
+                    'active_theft'      => ['label' => 'Active Theft in Progress', 'col' => 'notify_active_theft'],
+                    'incident_resolved' => ['label' => 'Incident Resolved',        'col' => 'notify_incident_resolved'],
+                ],
+            ],
+            'report' => [
+                'label' => 'Reports',
+                'icon'  => 'fas fa-chart-bar',
+                'types' => [
+                    'report_generated' => ['label' => 'Report Generated', 'col' => 'notify_report_generated'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Whether the companion plugins a type rides on are installed. The
+     * extraction alerts come in over Manager Core's event bus with Structure
+     * Manager's payload, so without either they never fire.
+     */
+    public static function companionPluginsPresent(array $typeDef): bool
+    {
+        if (!empty($typeDef['requires_mc']) && !class_exists(\ManagerCore\Services\EventBus::class)) {
+            return false;
+        }
+
+        if (!empty($typeDef['requires_sm']) && !class_exists(\StructureManager\Helpers\FuelCalculator::class)) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -2131,6 +2394,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => 'price_provider',
             self::TYPE_MOON_SCAN_MISSING => 'moon_scan_missing',
             self::TYPE_SETTINGS_MOVED => 'settings_moved',
+            self::TYPE_PLUGIN_HEALTH => 'plugin_health',
             self::TYPE_EVENT_CREATED => 'event_created',
             self::TYPE_EVENT_STARTED => 'event_started',
             self::TYPE_EVENT_COMPLETED => 'event_completed',
@@ -2171,8 +2435,8 @@ class NotificationService
         }
 
         // Webhook scoping rules:
-        //  - Report notifications (report_generated): GLOBAL — reports
-        //    aggregate across the install, not a single corp.
+        //  - Report notifications (report_generated) and the Plugin Health
+        //    report: GLOBAL — both describe the whole install, not a corp.
         //  - Individual tax notifications (tax_reminder / tax_invoice /
         //    tax_overdue): scoped to NULL + Tax Program Corp + the MINER'S
         //    OWN corp. Lets each mining-group director see their own
@@ -2184,10 +2448,10 @@ class NotificationService
         //    reach that corp's webhook. Parallel to the tax-routing model.
         //  - Everything else (broadcast tax_*, moon_*, theft_*): scoped to
         //    the Tax Program / Moon Owner Corporation only.
-        $eventTypesThatAreGlobal = ['report_generated'];
-        $individualTaxEventTypes = ['tax_reminder', 'tax_invoice', 'tax_overdue'];
-        $eventDispatchTypes = ['event_created', 'event_started', 'event_completed', 'event_review'];
-        $structureAlertTypes = ['extraction_at_risk', 'extraction_lost'];
+        $eventTypesThatAreGlobal = self::GLOBAL_WEBHOOK_TYPES;
+        $individualTaxEventTypes = self::INDIVIDUAL_TAX_WEBHOOK_TYPES;
+        $eventDispatchTypes = self::EVENT_WEBHOOK_TYPES;
+        $structureAlertTypes = self::STRUCTURE_ALERT_WEBHOOK_TYPES;
 
         if (in_array($eventType, $eventTypesThatAreGlobal, true)) {
             $webhooks = \MiningManager\Models\WebhookConfiguration::enabled()
@@ -2890,6 +3154,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => 'warning',
             self::TYPE_MOON_SCAN_MISSING => '#E67E22',
             self::TYPE_SETTINGS_MOVED => '#667EEA',
+            self::TYPE_PLUGIN_HEALTH => sprintf('#%06X', $this->pluginHealthColour($data)),
             self::TYPE_TAX_REMINDER => 'warning',
             self::TYPE_TAX_INVOICE => 'warning',
             self::TYPE_TAX_GENERATED => 'good',
@@ -2928,6 +3193,7 @@ class NotificationService
                 : "Price provider " . ($data['provider'] ?? 'unknown') . " is answering again",
             self::TYPE_MOON_SCAN_MISSING => "🛰️ " . $this->moonScanTotalLine($data) . (!empty($data['description']) ? "\n" . $data['description'] : ''),
             self::TYPE_SETTINGS_MOVED => "⚙️ Settings moved into tax profiles" . (!empty($data['description']) ? "\n" . $data['description'] : ''),
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthTitle($data) . (!empty($data['description']) ? "\n" . $data['description'] : ''),
             self::TYPE_EVENT_CREATED => "New Event Created: {$data['event_name']}",
             self::TYPE_EVENT_STARTED => "Event Started: {$data['event_name']}",
             self::TYPE_EVENT_COMPLETED => !empty($data['final']) ? "Event Results: {$data['event_name']}" : "Event Completed: {$data['event_name']}",
@@ -3273,6 +3539,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => 15158332, // Red while it is failing; the title says which way it went
             self::TYPE_MOON_SCAN_MISSING => 0xE67E22, // Orange: valued from a fallback until somebody scans
             self::TYPE_SETTINGS_MOVED => 0x667EEA, // Indigo: news about the plugin itself
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthColour($data),
             self::TYPE_TAX_REMINDER => 16776960, // Yellow
             self::TYPE_TAX_INVOICE => 16776960, // Yellow (action required, same as reminder)
             self::TYPE_TAX_GENERATED => 3447003, // Teal
@@ -3318,6 +3585,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => '💱 Price Provider',
             self::TYPE_MOON_SCAN_MISSING => '🛰️ Moon Scan Missing',
             self::TYPE_SETTINGS_MOVED => '⚙️ Settings Moved Into Tax Profiles',
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthTitle($data),
             self::TYPE_EVENT_CREATED => '📅 New Mining Event',
             self::TYPE_EVENT_STARTED => '🚀 Mining Event Started',
             self::TYPE_EVENT_COMPLETED => !empty($data['final']) ? '🏆 Mining Event Results' : '🏁 Mining Event Completed',
@@ -3553,6 +3821,7 @@ class NotificationService
                 !empty($data['configured']) ? ['title' => 'Configured corporations', 'value' => $data['configured'], 'short' => false] : null,
                 !empty($data['report_url']) ? ['title' => 'Full report', 'value' => '<' . $data['report_url'] . '|Settings, Maintenance>', 'short' => false] : null,
             ])),
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthFields($data, true),
             self::TYPE_MOON_SCAN_MISSING => array_values(array_filter([
                 !empty($data['reminder']) ? ['title' => 'Reminder', 'value' => 'Daily, until each moon is scanned', 'short' => false] : null,
                 !empty($data['moons_url']) ? ['title' => 'Add a scan', 'value' => '<' . $data['moons_url'] . "|Open SeAT's Moons Reporter>", 'short' => false] : null,
@@ -3907,6 +4176,7 @@ class NotificationService
                 !empty($data['configured']) ? ['name' => '🏢 Configured corporations', 'value' => $data['configured'], 'inline' => false] : null,
                 !empty($data['report_url']) ? ['name' => '🔗 Full report', 'value' => '[Settings, Maintenance](' . $data['report_url'] . ')', 'inline' => false] : null,
             ])),
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthFields($data, false),
             self::TYPE_MOON_SCAN_MISSING => array_values(array_filter([
                 ['name' => '📊 Total', 'value' => $this->moonScanTotalLine($data), 'inline' => false],
                 !empty($data['reminder']) ? ['name' => '🔁 Reminder', 'value' => 'Daily, until each moon is scanned', 'inline' => false] : null,

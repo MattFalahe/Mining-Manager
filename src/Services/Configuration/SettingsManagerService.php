@@ -1279,7 +1279,7 @@ class SettingsManagerService
         // Metenox (v2.0.1) — bay-full warning, standalone (no cross-plugin deps)
         'metenox_cargo_full',
         // Plugin health
-        'price_provider', 'moon_scan_missing',
+        'price_provider', 'moon_scan_missing', 'plugin_health',
         // Theft
         'theft_detected', 'critical_theft', 'active_theft', 'incident_resolved',
         // Reports
@@ -1304,7 +1304,7 @@ class SettingsManagerService
         'moon_not_rescheduled', 'schedule_needs_filling',
         'tax_outstanding_digest',
         // Plugin health
-        'price_provider', 'moon_scan_missing',
+        'price_provider', 'moon_scan_missing', 'plugin_health',
         // Theft
         'theft_detected', 'critical_theft', 'active_theft', 'incident_resolved',
         // Reports

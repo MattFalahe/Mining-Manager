@@ -1022,6 +1022,68 @@
                         </div>
                     </div>
 
+                    {{-- Plugin Health report: whether it can be sent, and what it
+                         would carry now. Server-side rendered via
+                         buildPluginHealthValidation(). --}}
+                    <div class="card card-dark">
+                        <div class="card-header">
+                            <h3 class="card-title">
+                                <i class="fas fa-heartbeat"></i> Plugin Health Report
+                                @if(isset($healthValidation['overall']))
+                                    @if($healthValidation['overall'] === 'ok')
+                                        <span class="badge badge-success ml-2">Healthy</span>
+                                    @elseif($healthValidation['overall'] === 'warn')
+                                        <span class="badge badge-warning ml-2">Warnings</span>
+                                    @else
+                                        <span class="badge badge-danger ml-2">Critical</span>
+                                    @endif
+                                @endif
+                            </h3>
+                        </div>
+                        <div class="card-body">
+                            <p class="text-muted">
+                                What the Plugin Health report would say if it went out now: alerts
+                                switched on but bound to no webhook that would get them, alerts bound
+                                here that need a plugin which is not installed, and webhooks whose
+                                last delivery failed. The same list goes to the webhooks that take
+                                Plugin Health Report, when it changes and weekly while anything is left.
+                            </p>
+                            @if(isset($healthValidation['summary']))
+                                <div class="alert {{ $healthValidation['overall'] === 'ok' ? 'alert-success' : ($healthValidation['overall'] === 'warn' ? 'alert-warning' : 'alert-danger') }} py-2 mb-3">
+                                    {{ $healthValidation['summary'] }}
+                                </div>
+                            @endif
+                            @if(!empty($healthValidation['checks']))
+                                <table class="table table-sm table-dark mb-0">
+                                    <thead>
+                                        <tr>
+                                            <th style="width: 70px;">Status</th>
+                                            <th>Check</th>
+                                            <th>Detail</th>
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        @foreach($healthValidation['checks'] as $check)
+                                            <tr>
+                                                <td>
+                                                    @if($check['status'] === 'ok')
+                                                        <span class="badge badge-success"><i class="fas fa-check"></i> OK</span>
+                                                    @elseif($check['status'] === 'warn')
+                                                        <span class="badge badge-warning"><i class="fas fa-exclamation-triangle"></i> WARN</span>
+                                                    @else
+                                                        <span class="badge badge-danger"><i class="fas fa-times"></i> FAIL</span>
+                                                    @endif
+                                                </td>
+                                                <td><strong>{{ $check['label'] }}</strong></td>
+                                                <td class="text-muted" style="font-size: 0.88em;">{{ $check['message'] }}</td>
+                                            </tr>
+                                        @endforeach
+                                    </tbody>
+                                </table>
+                            @endif
+                        </div>
+                    </div>
+
                     {{-- Moon Extraction Planner Validation ============================
                          Server-side rendered via buildMoonPlannerValidation().
                          Covers planner schema, the Manager Core fast-poll handler
@@ -1501,6 +1563,7 @@
                                             <optgroup label="Plugin Health">
                                                 <option value="price_provider">💱 Price Provider Trouble</option>
                                                 <option value="moon_scan_missing">🛰️ Moon Scan Missing</option>
+                                                <option value="plugin_health">🩺 Plugin Health Report</option>
                                             </optgroup>
                                             <optgroup label="Theft Detection">
                                                 <option value="theft_detected">⚠️ Theft Detected</option>
@@ -4186,6 +4249,7 @@ function runFireAllNotifications() {
         { type: 'schedule_needs_filling', label: '🗓️ Moons Need Planning' },
         { type: 'price_provider', label: '💱 Price Provider Trouble' },
         { type: 'moon_scan_missing', label: '🛰️ Moon Scan Missing' },
+        { type: 'plugin_health', label: '🩺 Plugin Health Report' },
         { type: 'extraction_at_risk',  label: '🔥 Extraction at Risk' },
         { type: 'extraction_lost',     label: '☠️ Extraction Lost' },
         { type: 'report_generated',    label: '📊 Report Generated' },

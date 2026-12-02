@@ -1281,6 +1281,15 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                     <h5>Notifications</h5>
                     <ul>
                         <li>
+                            <strong>Plugin Health Report.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            A new alert in the Plugin Health group on the webhook form, off until you tick it. Once a
+                            day it looks for alerts switched on but bound to no webhook that would get them, alerts
+                            bound here that need Manager Core or Structure Manager while one is not installed, and
+                            webhooks whose last delivery failed. The list goes out when it changes and weekly while
+                            anything is left, with one all-clear once it empties. Diagnostics shows the same list
+                            under System Validation, ticked or not.
+                        </li>
+                        <li>
                             <strong>Moon and planner alerts try again.</strong> Moon Ready, Moon Chunk Unstable,
                             Extraction Started, Next Extraction Planned, Schedule Mismatch and the planner's
                             reminders had one attempt, so a Discord outage at that minute lost them. One Discord
@@ -4515,6 +4524,13 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                                     </td>
                                 </tr>
                                 <tr>
+                                    <td><code>mining-manager:plugin-health</code> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></td>
+                                    <td><span class="badge badge-primary">{{ trans('mining-manager::help.schedule_daily') }}</span> 4:43 AM</td>
+                                    <td>Sends the Plugin Health Report to the webhooks that take it: alerts switched on but reaching nobody, alerts waiting on a plugin that is not installed, and webhooks refusing messages. Sends only when that list changes, and weekly while anything is left, with one all-clear once it empties. Does nothing while no webhook takes it.<br>
+                                        <small class="text-muted">Options: <code>--show</code> print the list here and send nothing, <code>--force</code> send even if nothing has changed</small>
+                                    </td>
+                                </tr>
+                                <tr>
                                     <td><code>mining-manager:verify-payments</code></td>
                                     <td><span class="badge badge-info">{{ trans('mining-manager::help.schedule_6hours') }}</span></td>
                                     <td>Scan corporation wallet journal and match payments against issued tax codes.<br>
@@ -5039,7 +5055,7 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                                 </tr>
                                 <tr>
                                     <td><strong>System Validation</strong></td>
-                                    <td>Checks what is built into the plugin rather than stored: its ore type IDs, the SDE tables it needs, the SeAT version, and what it uses from Manager Core. <em>After updating SeAT or its SDE.</em></td>
+                                    <td>Checks what is built into the plugin rather than stored: its ore type IDs, the SDE tables it needs, the SeAT version, and what it uses from Manager Core. Its Plugin Health Report card lists alerts reaching nobody and webhooks refusing messages, whether or not a webhook takes the report. <em>After updating SeAT or its SDE, or when an alert never arrives.</em></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Settings Health</strong></td>

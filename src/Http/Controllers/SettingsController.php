@@ -1745,6 +1745,7 @@ class SettingsController extends Controller
             $data['notify_tax_outstanding_digest'] = $request->boolean('notify_tax_outstanding_digest');
             $data['notify_price_provider'] = $request->boolean('notify_price_provider');
             $data['notify_moon_scan_missing'] = $request->boolean('notify_moon_scan_missing');
+            $data['notify_plugin_health'] = $request->boolean('notify_plugin_health');
             $data['notify_extraction_at_risk'] = $request->boolean('notify_extraction_at_risk');
             $data['notify_extraction_lost'] = $request->boolean('notify_extraction_lost');
             $data['notify_metenox_cargo_full'] = $request->boolean('notify_metenox_cargo_full');
@@ -1828,6 +1829,7 @@ class SettingsController extends Controller
             $data['notify_tax_outstanding_digest'] = $request->boolean('notify_tax_outstanding_digest');
             $data['notify_price_provider'] = $request->boolean('notify_price_provider');
             $data['notify_moon_scan_missing'] = $request->boolean('notify_moon_scan_missing');
+            $data['notify_plugin_health'] = $request->boolean('notify_plugin_health');
             $data['notify_extraction_at_risk'] = $request->boolean('notify_extraction_at_risk');
             $data['notify_extraction_lost'] = $request->boolean('notify_extraction_lost');
             $data['notify_metenox_cargo_full'] = $request->boolean('notify_metenox_cargo_full');
@@ -2016,6 +2018,7 @@ class SettingsController extends Controller
             'notify_tax_outstanding_digest' => 'nullable|boolean',
             'notify_price_provider' => 'nullable|boolean',
             'notify_moon_scan_missing' => 'nullable|boolean',
+            'notify_plugin_health' => 'nullable|boolean',
             'notify_extraction_at_risk' => ['nullable', 'boolean', $crossPluginRule],
             'notify_extraction_lost' => ['nullable', 'boolean', $crossPluginRule],
             'notify_metenox_cargo_full' => 'nullable|boolean',

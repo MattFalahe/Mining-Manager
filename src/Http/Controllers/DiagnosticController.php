@@ -150,6 +150,10 @@ class DiagnosticController extends Controller
         // read-only, tolerant-of-missing-schema contract as the Metenox set.
         $plannerValidation = $this->buildMoonPlannerValidation();
 
+        // System Validation: the Plugin Health report and what it would say
+        // now. The only place a finding shows when no webhook takes it.
+        $healthValidation = $this->buildPluginHealthValidation();
+
         return view('mining-manager::diagnostic.index', compact(
             'testDataCounts',
             'webhooks',
@@ -157,8 +161,88 @@ class DiagnosticController extends Controller
             'notificationSettings',
             'taxPingsOn',
             'metenoxValidation',
-            'plannerValidation'
+            'plannerValidation',
+            'healthValidation'
         ));
+    }
+
+    /**
+     * The Plugin Health report for the System Validation tab: whether it can
+     * be sent, and each finding it would carry now. Same shape as
+     * buildMetenoxCargoValidation().
+     */
+    private function buildPluginHealthValidation(): array
+    {
+        $checks = [];
+
+        try {
+            $hasColumn = \Schema::hasColumn('webhook_configurations', 'notify_plugin_health');
+            $checks[] = [
+                'label'   => 'Migration 000045: notify_plugin_health column',
+                'status'  => $hasColumn ? 'ok' : 'fail',
+                'message' => $hasColumn
+                    ? 'webhook_configurations.notify_plugin_health present.'
+                    : 'Column missing. Run migrations. No webhook can take the Plugin Health report until it exists.',
+            ];
+
+            $cronExists = DB::table('schedules')->where('command', 'mining-manager:plugin-health')->exists();
+            $checks[] = [
+                'label'   => 'Scheduler: mining-manager:plugin-health registered',
+                'status'  => $cronExists ? 'ok' : 'warn',
+                'message' => $cronExists
+                    ? 'Checked daily. Sent when the list changes, and weekly while anything is outstanding.'
+                    : 'Not in the schedules table, so the report is never sent on its own. Restarting the container seeds it.',
+            ];
+
+            $notifications = app(NotificationService::class);
+            $health = app(\MiningManager\Services\Notification\PluginHealth::class);
+            $bound = $hasColumn && $notifications->reachesAnyone(NotificationService::TYPE_PLUGIN_HEALTH);
+            $lastSent = $this->settingsService->getSettingForCorporation(\MiningManager\Services\Notification\PluginHealth::SENT_KEY, null, null);
+            $checks[] = [
+                'label'   => 'Delivery: a webhook takes the report',
+                'status'  => $bound ? 'ok' : 'warn',
+                'message' => $bound
+                    ? ($lastSent ? 'Last sent ' . \Carbon\Carbon::parse($lastSent)->diffForHumans() . '.' : 'Not sent yet: nothing has been outstanding since it was bound.')
+                    : 'No webhook takes it, so the findings below are only shown here. Tick Plugin Health Report on a webhook in Settings, Webhooks.',
+            ];
+
+            $findings = $hasColumn ? $health->findings() : [];
+            foreach ($findings as $finding) {
+                $checks[] = [
+                    'label'   => 'Finding: ' . $finding['title'],
+                    'status'  => 'warn',
+                    'message' => $finding['detail'] . (!empty($finding['action']) ? ' Where: ' . $finding['action'] . '.' : ''),
+                ];
+            }
+
+            if ($hasColumn && $findings === []) {
+                $checks[] = [
+                    'label'   => 'Findings',
+                    'status'  => 'ok',
+                    'message' => 'Nothing outstanding: every alert that is switched on reaches somebody, and no webhook is refusing messages.',
+                ];
+            }
+        } catch (\Throwable $e) {
+            $checks[] = [
+                'label'   => 'Plugin Health check',
+                'status'  => 'warn',
+                'message' => 'Could not run: ' . $e->getMessage(),
+            ];
+        }
+
+        $hasFailure = collect($checks)->contains('status', 'fail');
+        $hasWarning = collect($checks)->contains('status', 'warn');
+        $overall = $hasFailure ? 'fail' : ($hasWarning ? 'warn' : 'ok');
+
+        return [
+            'checks'  => $checks,
+            'overall' => $overall,
+            'summary' => $hasFailure
+                ? 'The Plugin Health report cannot be bound until migrations have run.'
+                : ($hasWarning
+                    ? 'Something here needs a look. The rows below say what, and where to fix it.'
+                    : 'The report is bound and has nothing to report.'),
+        ];
     }
 
     /**
@@ -4205,6 +4289,7 @@ class DiagnosticController extends Controller
                 'planner_url' => rtrim(config('app.url', ''), '/') . '/mining-manager/moon/planner',
             ])),
             'moon_scan_missing' => $ns->sendMoonScanMissing($data),
+            'plugin_health' => $ns->sendPluginHealth($data['findings'] ?? []),
             'schedule_needs_filling' => $ns->sendScheduleNeedsFilling(array_merge($data, [
                 'refineries' => $data['refineries'] ?? ['Perimeter: Diagnostic Athanor (R32), nothing planned', 'Jita: Diagnostic Tatara (R16), 1 of 2 planned'],
                 'more_count' => (int) ($data['more_count'] ?? 0),
@@ -4505,6 +4590,7 @@ class DiagnosticController extends Controller
             'event_review' => 'Event Review',
             'price_provider' => 'Price Provider Trouble',
             'moon_scan_missing' => 'Moon Scan Missing (moons with no scan)',
+            'plugin_health' => 'Plugin Health Report',
             'moon_ready' => 'Moon Extraction Ready',
             'jackpot_detected' => 'Jackpot Detected',
             'moon_chunk_unstable' => 'Moon Chunk Unstable (capital safety)',
@@ -4693,6 +4779,7 @@ class DiagnosticController extends Controller
             'schedule_needs_filling' => NotificationService::TYPE_SCHEDULE_NEEDS_FILLING,
             'price_provider' => NotificationService::TYPE_PRICE_PROVIDER,
             'moon_scan_missing' => NotificationService::TYPE_MOON_SCAN_MISSING,
+            'plugin_health' => NotificationService::TYPE_PLUGIN_HEALTH,
             'metenox_cargo_full' => NotificationService::TYPE_METENOX_CARGO_FULL,
             default => NotificationService::TYPE_CUSTOM,
         };
@@ -4909,6 +4996,7 @@ class DiagnosticController extends Controller
                 'schedule_needs_filling' => NotificationService::TYPE_SCHEDULE_NEEDS_FILLING,
                 'price_provider' => NotificationService::TYPE_PRICE_PROVIDER,
                 'moon_scan_missing' => NotificationService::TYPE_MOON_SCAN_MISSING,
+                'plugin_health' => NotificationService::TYPE_PLUGIN_HEALTH,
                 'metenox_cargo_full' => NotificationService::TYPE_METENOX_CARGO_FULL,
                 default => NotificationService::TYPE_CUSTOM,
             };
@@ -5193,6 +5281,7 @@ class DiagnosticController extends Controller
                 'schedule_needs_filling' => NotificationService::TYPE_SCHEDULE_NEEDS_FILLING,
                 'price_provider' => NotificationService::TYPE_PRICE_PROVIDER,
                 'moon_scan_missing' => NotificationService::TYPE_MOON_SCAN_MISSING,
+                'plugin_health' => NotificationService::TYPE_PLUGIN_HEALTH,
                 'metenox_cargo_full' => NotificationService::TYPE_METENOX_CARGO_FULL,
                 default => NotificationService::TYPE_CUSTOM,
             };
@@ -5432,6 +5521,31 @@ class DiagnosticController extends Controller
                 'moons_url' => rtrim(config('app.url', ''), '/') . '/tools/moons',
                 'corporation_id' => (int) $this->settingsService->getSetting('general.moon_owner_corporation_id', 0),
             ],
+            'plugin_health' => (function () {
+                $findings = [
+                    [
+                        'key' => 'types_reach_nobody:jackpot_detected,moon_chunk_unstable',
+                        'severity' => \MiningManager\Services\Notification\PluginHealth::SEVERITY_WARN,
+                        'title' => '2 alerts reach nobody',
+                        'detail' => 'These are switched on but bound to no webhook that would get them, so they are detected and then go nowhere: Jackpot Detected, Moon Chunk Unstable.',
+                        'action' => 'Settings, Webhooks to bind them, or Settings, Notifications to switch them off',
+                    ],
+                    [
+                        'key' => 'webhook_failing:0',
+                        'severity' => \MiningManager\Services\Notification\PluginHealth::SEVERITY_WARN,
+                        'title' => 'Webhook "Diagnostic Webhook" is refusing messages',
+                        'detail' => 'Its last delivery failed 3 hours ago, and nothing has got through since 2 days ago. Last error: Discord returned status 404: {"message": "Unknown Webhook", "code": 10015}',
+                        'action' => 'Settings, Webhooks: check the URL is still valid, then use Test',
+                    ],
+                ];
+
+                return [
+                    'findings' => $findings,
+                    'count' => count($findings),
+                    'needs_decision' => false,
+                    'description' => 'Nothing here is urgent, but these are not doing what you would expect.',
+                ];
+            })(),
             'metenox_cargo_full' => [
                 // Default sample for the metenox_cargo_full live-fire preview.
                 // Operators can override via test_* inputs to preview a

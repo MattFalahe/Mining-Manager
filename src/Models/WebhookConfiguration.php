@@ -36,6 +36,7 @@ use Carbon\Carbon;
  * @property bool $notify_tax_invoice
  * @property bool $notify_tax_overdue
  * @property bool $notify_report_generated
+ * @property bool $notify_plugin_health
  * @property string|null $discord_role_id
  * @property string|null $discord_username
  * @property string|null $slack_channel
@@ -82,6 +83,7 @@ class WebhookConfiguration extends Model
         'notify_tax_outstanding_digest',
         'notify_price_provider',
         'notify_moon_scan_missing',
+        'notify_plugin_health',
         'notify_schedule_mismatch',
         'notify_refinery_gone',
         'notify_extraction_cancelled',
@@ -128,6 +130,7 @@ class WebhookConfiguration extends Model
         'notify_tax_outstanding_digest' => 'boolean',
         'notify_price_provider' => 'boolean',
         'notify_moon_scan_missing' => 'boolean',
+        'notify_plugin_health' => 'boolean',
         'notify_schedule_mismatch' => 'boolean',
         'notify_refinery_gone' => 'boolean',
         'notify_extraction_cancelled' => 'boolean',
@@ -229,6 +232,7 @@ class WebhookConfiguration extends Model
             'tax_outstanding_digest' => 'notify_tax_outstanding_digest',
             'price_provider' => 'notify_price_provider',
             'moon_scan_missing' => 'notify_moon_scan_missing',
+            'plugin_health' => 'notify_plugin_health',
             'schedule_mismatch' => 'notify_schedule_mismatch',
             'refinery_gone' => 'notify_refinery_gone',
             'extraction_cancelled' => 'notify_extraction_cancelled',
@@ -367,6 +371,7 @@ class WebhookConfiguration extends Model
             'tax_outstanding_digest' => $this->notify_tax_outstanding_digest,
             'price_provider' => $this->notify_price_provider,
             'moon_scan_missing' => $this->notify_moon_scan_missing,
+            'plugin_health' => (bool) ($this->notify_plugin_health ?? false),
             'schedule_mismatch' => $this->notify_schedule_mismatch,
             'refinery_gone' => $this->notify_refinery_gone,
             'extraction_cancelled' => $this->notify_extraction_cancelled,

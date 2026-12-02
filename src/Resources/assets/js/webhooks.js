@@ -104,6 +104,8 @@ function loadWebhookData(webhookId) {
                 if (providerField) providerField.checked = !!webhook.notify_price_provider;
                 const scanMissingField = document.getElementById('notify-moon-scan-missing');
                 if (scanMissingField) scanMissingField.checked = !!webhook.notify_moon_scan_missing;
+                const healthField = document.getElementById('notify-plugin-health');
+                if (healthField) healthField.checked = !!webhook.notify_plugin_health;
                 const atRiskField = document.getElementById('notify-extraction-at-risk');
                 if (atRiskField) atRiskField.checked = !!webhook.notify_extraction_at_risk;
                 const lostField = document.getElementById('notify-extraction-lost');
@@ -169,6 +171,7 @@ function saveWebhook() {
         notify_tax_outstanding_digest: document.getElementById('notify-tax-outstanding-digest')?.checked ? 1 : 0,
         notify_price_provider: document.getElementById('notify-price-provider')?.checked ? 1 : 0,
         notify_moon_scan_missing: document.getElementById('notify-moon-scan-missing')?.checked ? 1 : 0,
+        notify_plugin_health: document.getElementById('notify-plugin-health')?.checked ? 1 : 0,
         notify_extraction_at_risk: document.getElementById('notify-extraction-at-risk')?.checked ? 1 : 0,
         notify_extraction_lost: document.getElementById('notify-extraction-lost')?.checked ? 1 : 0,
         notify_metenox_cargo_full: document.getElementById('notify-metenox-cargo-full')?.checked ? 1 : 0,
