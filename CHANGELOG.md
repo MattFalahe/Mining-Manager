@@ -2,7 +2,7 @@
 
 All notable changes to Mining Manager will be documented in this file.
 
-## [3.0.1] - 2026-11-28 - The Ecosystem Era: Eclipse, Fixes and Improvements
+## [3.0.1] - 2026-12-03 - The Ecosystem Era: Eclipse, Fixes and Improvements
 
 **Backwards compatible.** Two migrations: 000043 adds three columns to `mining_taxes` for who let a bill off, when and why, and 000044 adds one for how much of a bill was waived when only part of it was. Nothing already stored changes. Manager Core is still optional. Where it is installed, 1.2.0 is the oldest release this one is tested with: on an older one, `mining.tax_reopened` isn't sent and prices are copied on the scheduled refresh rather than when Manager Core says they are in, and everything else works as before.
 
