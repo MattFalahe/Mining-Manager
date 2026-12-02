@@ -173,7 +173,10 @@
                                         @endif
                                     </span>
                                     <small>ISK</small>
-                                    @if($leftToPay > 0 && (float) $tax->amount_paid > 0)
+                                    @if($tax->isPartWaived())
+                                        <small class="d-block">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $tax->getPartWaivedShare(), 'amount' => number_format($tax->getPartWaived(), 2)]) }}</small>
+                                    @endif
+                                    @if($leftToPay > 0 && ((float) $tax->amount_paid > 0 || $tax->isPartWaived()))
                                         <small class="d-block">{{ trans('mining-manager::taxes.left_to_pay_amount', ['amount' => number_format($leftToPay, 2)]) }}</small>
                                     @endif
                                     @if($leftToPay > 0)
@@ -209,13 +212,33 @@
                     </div>
                     @endif
 
+                    @if($tax->isPartWaived())
+                    <div class="mm-notice mm-notice-secondary">
+                        <h5><i class="fas fa-hand-holding-usd"></i> {{ trans('mining-manager::taxes.part_waived_heading', ['share' => $tax->getPartWaivedShare()]) }}</h5>
+                        <p class="mb-1">
+                            {{ trans('mining-manager::taxes.part_waived_amount', ['amount' => number_format($tax->getPartWaived(), 2), 'due' => number_format($tax->getAmountDue(), 2)]) }}
+                            @if($tax->getRemainingBalance() > 0)
+                                {{ trans('mining-manager::taxes.part_waived_left', ['amount' => number_format($tax->getRemainingBalance(), 2)]) }}
+                            @else
+                                {{ trans('mining-manager::taxes.part_waived_rest_paid') }}
+                            @endif
+                        </p>
+                        @if($tax->written_off_at)
+                            <p class="mb-1"><small>{{ trans('mining-manager::taxes.written_off_when', ['date' => $tax->written_off_at->format('F d, Y H:i'), 'name' => $writtenOffBy ?? trans('mining-manager::taxes.written_off_by_unknown')]) }}</small></p>
+                        @endif
+                        @if($tax->written_off_reason)
+                            <p class="mb-0"><small>{{ trans('mining-manager::taxes.written_off_reason', ['reason' => $tax->written_off_reason]) }}</small></p>
+                        @endif
+                    </div>
+                    @endif
+
                     {{-- An invoice that arrives already part-paid looks like an
                          error unless we say where the money came from. --}}
                     @if(($creditApplied ?? 0) > 0)
                     <div class="mm-notice">
                         <h5><i class="fas fa-piggy-bank"></i> {{ trans('mining-manager::taxes.account_balance') }}</h5>
                         <p class="mb-0">
-                            @if($creditApplied >= (float) $tax->amount_owed)
+                            @if($creditApplied >= $tax->getAmountDue())
                                 {{ trans('mining-manager::taxes.balance_covered_full') }}
                             @else
                                 {{ trans('mining-manager::taxes.balance_covered_this', ['amount' => number_format($creditApplied, 2)]) }}
@@ -522,7 +545,16 @@ $(document).ready(function() {
 
 @if(in_array($tax->status, \MiningManager\Models\MiningTax::OUTSTANDING_STATUSES, true))
 {{-- Waive Modal --}}
-<div class="modal fade" id="waiveModal" tabindex="-1">
+@php
+    $partShare = $tax->getPartWaivedShare();
+    $waiveShares = \MiningManager\Models\MiningTax::recordsPartWaiver()
+        ? array_merge(\MiningManager\Models\MiningTax::PART_WAIVE_SHARES, [100])
+        : [100];
+@endphp
+<div class="modal fade" id="waiveModal" tabindex="-1"
+     data-owed="{{ number_format((float) $tax->amount_owed, 2, '.', '') }}"
+     data-paid="{{ number_format((float) $tax->amount_paid, 2, '.', '') }}"
+     data-part-waived="{{ number_format($tax->getPartWaived(), 2, '.', '') }}">
     <div class="modal-dialog">
         <div class="modal-content bg-dark">
             <div class="modal-header">
@@ -530,10 +562,33 @@ $(document).ready(function() {
                 <button type="button" class="close" data-dismiss="modal"><span>&times;</span></button>
             </div>
             <div class="modal-body">
-                <p>{{ trans('mining-manager::taxes.waive_explain', ['amount' => number_format((float) $tax->amount_owed, 2)]) }}</p>
-                @if((float) $tax->amount_paid > 0)
-                    <p>{{ trans('mining-manager::taxes.waive_paid_to_balance', ['amount' => number_format((float) $tax->amount_paid, 2)]) }}</p>
+                @if(count($waiveShares) > 1)
+                    <div class="form-group">
+                        <label class="d-block">{{ trans('mining-manager::taxes.waive_share') }}</label>
+                        <div class="btn-group btn-group-toggle btn-group-sm" data-toggle="buttons">
+                            @foreach($waiveShares as $share)
+                                <label class="btn btn-outline-light {{ $share === 100 ? 'active' : '' }} {{ $share === $partShare ? 'disabled' : '' }}">
+                                    <input type="radio" name="waiveShare" value="{{ $share }}" {{ $share === 100 ? 'checked' : '' }} {{ $share === $partShare ? 'disabled' : '' }}> {{ $share }}%
+                                </label>
+                            @endforeach
+                            @if($partShare)
+                                <label class="btn btn-outline-light">
+                                    <input type="radio" name="waiveShare" value="0"> {{ trans('mining-manager::taxes.waive_share_none') }}
+                                </label>
+                            @endif
+                        </div>
+                        <small class="form-text text-muted">
+                            {{ $partShare ? trans('mining-manager::taxes.waive_share_now', ['share' => $partShare]) : trans('mining-manager::taxes.waive_share_help') }}
+                        </small>
+                    </div>
                 @endif
+                {{-- Inside a modal moved to <body>, so Bootstrap's alert rather than the wrapper-scoped mm-notice. --}}
+                <div class="alert alert-secondary py-2 px-3 small" id="waivePreview">
+                    {{ trans('mining-manager::taxes.waive_explain', ['amount' => number_format((float) $tax->amount_owed, 2)]) }}
+                    @if((float) $tax->amount_paid > 0)
+                        {{ trans('mining-manager::taxes.waive_paid_to_balance', ['amount' => number_format((float) $tax->amount_paid, 2)]) }}
+                    @endif
+                </div>
                 <div class="form-group mb-0">
                     <label for="waiveReason">{{ trans('mining-manager::taxes.waive_reason') }}</label>
                     <textarea class="form-control" id="waiveReason" rows="3" maxlength="255" placeholder="{{ trans('mining-manager::taxes.waive_reason_placeholder') }}"></textarea>
@@ -593,7 +648,67 @@ $(document).ready(function() {
         });
     });
 
-    // Waive
+    // Waive: say what the share picked does to this bill before it is saved,
+    // by the same sums the server does. A share is of the whole bill.
+    {{-- Built first: Blade's json directive splits a literal array on its commas. --}}
+    @php
+        $waiveText = [
+            'whole' => trans('mining-manager::taxes.waive_explain'),
+            'wholePaid' => trans('mining-manager::taxes.waive_paid_to_balance'),
+            'part' => trans('mining-manager::taxes.waive_preview_part'),
+            'none' => trans('mining-manager::taxes.waive_preview_none'),
+            'left' => trans('mining-manager::taxes.waive_preview_left'),
+            'covered' => trans('mining-manager::taxes.waive_preview_covered'),
+            'extra' => trans('mining-manager::taxes.waive_preview_extra'),
+        ];
+    @endphp
+    var waiveText = @json($waiveText);
+
+    function waiveIsk(value) {
+        return value.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    }
+
+    function waiveFill(text, values) {
+        Object.keys(values).forEach(function (key) {
+            text = text.split(':' + key).join(values[key]);
+        });
+        return text;
+    }
+
+    function waivePreview() {
+        var $modal = $('#waiveModal');
+        var owed = parseFloat($modal.data('owed')) || 0;
+        var paid = parseFloat($modal.data('paid')) || 0;
+        var share = parseInt($('input[name="waiveShare"]:checked').val() || '100', 10);
+        var text;
+
+        if (share === 100) {
+            text = waiveFill(waiveText.whole, { amount: waiveIsk(owed) })
+                + (paid > 0 ? ' ' + waiveFill(waiveText.wholePaid, { amount: waiveIsk(paid) }) : '');
+        } else {
+            var waived = share > 0 ? Math.round(owed * share) / 100 : 0;
+            var due = Math.round((owed - waived) * 100) / 100;
+            var left = Math.round((due - paid) * 100) / 100;
+
+            text = share > 0
+                ? waiveFill(waiveText.part, { share: share, waived: waiveIsk(waived), due: waiveIsk(due) })
+                : waiveFill(waiveText.none, { waived: waiveIsk(parseFloat($modal.data('part-waived')) || 0), due: waiveIsk(due) });
+
+            if (left >= 1) {
+                text += ' ' + waiveFill(waiveText.left, { left: waiveIsk(left) });
+            } else {
+                text += ' ' + waiveText.covered;
+                if (-left >= 1) {
+                    text += ' ' + waiveFill(waiveText.extra, { extra: waiveIsk(-left) });
+                }
+            }
+        }
+
+        $('#waivePreview').text(text);
+    }
+
+    $(document).on('change', 'input[name="waiveShare"]', waivePreview);
+
     $('#confirmWaive').on('click', function() {
         var reason = $.trim($('#waiveReason').val());
         if (!reason) {
@@ -607,7 +722,7 @@ $(document).ready(function() {
         $.ajax({
             url: @json(route('mining-manager.taxes.waive', $tax->id)),
             method: 'POST',
-            data: { reason: reason },
+            data: { reason: reason, share: $('input[name="waiveShare"]:checked').val() || 100 },
             headers: { 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content') },
             success: function(response) {
                 toastr.success(response.message);

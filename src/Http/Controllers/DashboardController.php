@@ -1558,6 +1558,14 @@ class DashboardController extends Controller
                 ->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES)
                 ->sum(DB::raw('GREATEST(amount_owed - COALESCE(amount_paid, 0), 0)'));
 
+            // And the part waived on bills still collected for the rest.
+            if (MiningTax::recordsPartWaiver()) {
+                $waivedAmount += (float) MiningTax::whereIn('character_id', $characterIds)
+                    ->where('month', $month->format('Y-m-01'))
+                    ->whereNotIn('status', MiningTax::WRITTEN_OFF_STATUSES)
+                    ->sum('waived_amount');
+            }
+
             // For current month, always use daily summaries as the estimate
             // (single source of truth for tax), falling back to mining_taxes if available
             if ($i === 0) {

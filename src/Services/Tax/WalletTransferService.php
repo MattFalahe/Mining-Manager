@@ -375,9 +375,9 @@ class WalletTransferService
         }
 
         $tolerance = (float) $this->settings->getSetting('payment.match_tolerance', 100);
-        if (abs($result['amount'] - (float) $tax->amount_owed) > $tolerance) {
-            Log::warning("Mining Manager: amount differs from invoice for code '{$code}': owed " .
-                number_format($tax->amount_owed, 2) . ', paid ' . number_format($result['amount'], 2));
+        if (abs($result['amount'] - $tax->getAmountDue()) > $tolerance) {
+            Log::warning("Mining Manager: amount differs from invoice for code '{$code}': due " .
+                number_format($tax->getAmountDue(), 2) . ', paid ' . number_format($result['amount'], 2));
         }
 
         if (!($options['apply'] ?? true)) {
@@ -701,12 +701,12 @@ class WalletTransferService
             }
 
             $tolerance = (float) $this->settings->getSetting('payment.match_tolerance', 100);
-            $amountDiff = abs(abs((float) $transaction->amount) - (float) $taxRecord->amount_owed);
+            $amountDiff = abs(abs((float) $transaction->amount) - $taxRecord->getAmountDue());
             $amountMismatch = $amountDiff > $tolerance;
 
             if ($amountMismatch) {
-                Log::warning("Mining Manager: amount differs for invoice {$taxRecord->id}, owed " .
-                    number_format($taxRecord->amount_owed, 2) . ', paid ' .
+                Log::warning("Mining Manager: amount differs for invoice {$taxRecord->id}, due " .
+                    number_format($taxRecord->getAmountDue(), 2) . ', paid ' .
                     number_format(abs($transaction->amount), 2));
             }
 
@@ -1021,7 +1021,7 @@ class WalletTransferService
                 ->where('paid_at', '>=', $thisMonth)
                 ->count(),
             'partial_payments' => MiningTax::where('status', 'partial')->count(),
-            'total_unpaid' => MiningTax::where('status', 'unpaid')->sum('amount_owed'),
+            'total_unpaid' => MiningTax::where('status', 'unpaid')->sum(DB::raw(MiningTax::amountDueSql())),
             'average_payment_time' => $this->calculateAveragePaymentTime(),
         ];
     }

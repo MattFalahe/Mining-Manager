@@ -199,7 +199,72 @@ class NotificationService
             $data['formatted_credit_applied'] = number_format($creditApplied, 2) . ' ISK';
         }
 
-        return $this->send(self::TYPE_TAX_REMINDER, [$characterId], $data);
+        return $this->send(self::TYPE_TAX_REMINDER, [$characterId], $data + self::partWaivedData($context));
+    }
+
+    /**
+     * What was waived on the bills a reminder or overdue notice is about,
+     * for the caller to pass as context. Only bills with something left to
+     * pay count, since only those are what the notice asks for.
+     *
+     * @param iterable<\MiningManager\Models\MiningTax> $bills
+     * @return array{part_waived?: float, part_waived_share?: int|null}
+     */
+    public static function partWaivedContext(iterable $bills): array
+    {
+        $waived = 0.0;
+        $shares = [];
+
+        foreach ($bills as $bill) {
+            if ($bill->getRemainingBalance() <= 0 || !$bill->isPartWaived()) {
+                continue;
+            }
+
+            $waived += $bill->getPartWaived();
+            $shares[$bill->getPartWaivedShare()] = true;
+        }
+
+        if ($waived <= 0) {
+            return [];
+        }
+
+        return [
+            'part_waived' => round($waived, 2),
+            // One share for every bill reads as "50%"; a mix has no one share.
+            'part_waived_share' => count($shares) === 1 ? (int) array_key_first($shares) : null,
+        ];
+    }
+
+    /**
+     * The mail's Amount line, followed by what was waived when part was.
+     */
+    private function partWaivedMailLine(array $data): string
+    {
+        return !empty($data['formatted_part_waived'])
+            ? " left to pay\nWaived: {$data['formatted_part_waived']}"
+            : '';
+    }
+
+    /**
+     * The waived part of a notice's data: the member is told what is left to
+     * pay and how much was waived, so a smaller figure than the bill they
+     * remember is explained.
+     */
+    private static function partWaivedData(array $context): array
+    {
+        $waived = round((float) ($context['part_waived'] ?? 0), 2);
+
+        if ($waived <= 0) {
+            return [];
+        }
+
+        $share = $context['part_waived_share'] ?? null;
+
+        return [
+            'part_waived' => $waived,
+            'part_waived_share' => $share,
+            'formatted_part_waived' => number_format($waived, 2) . ' ISK' . ($share ? " ({$share}% of the bill)" : ''),
+        ];
     }
 
     /**
@@ -237,7 +302,12 @@ class NotificationService
             'miner_corporation_id' => $this->resolveMinerCorporationId((int) $invoice->character_id),
         ];
 
-        return $this->send(self::TYPE_TAX_INVOICE, [$invoice->character_id], $data);
+        // The invoice is for what is left, so a share waived before it went
+        // out is said beside it.
+        $bill = $invoice->miningTax;
+
+        return $this->send(self::TYPE_TAX_INVOICE, [$invoice->character_id], $data
+            + ($bill ? self::partWaivedData(self::partWaivedContext([$bill])) : []));
     }
 
     /**
@@ -277,7 +347,7 @@ class NotificationService
             $data['formatted_credit_applied'] = number_format($creditApplied, 2) . ' ISK';
         }
 
-        return $this->send(self::TYPE_TAX_OVERDUE, [$characterId], $data);
+        return $this->send(self::TYPE_TAX_OVERDUE, [$characterId], $data + self::partWaivedData($context));
     }
 
     /**
@@ -2347,11 +2417,15 @@ class NotificationService
             default => 'You have a pending tax notification.',
         };
 
+        $line = "{$mentionStr} — {$action}";
+
         if ($typeSettings['show_amount'] && isset($data['formatted_amount'])) {
-            return "{$mentionStr} — {$action} Amount: {$data['formatted_amount']}";
+            return !empty($data['formatted_part_waived'])
+                ? "{$line} Left to pay: {$data['formatted_amount']}, after {$data['formatted_part_waived']} waived."
+                : "{$line} Amount: {$data['formatted_amount']}";
         }
 
-        return "{$mentionStr} — {$action}";
+        return $line;
     }
 
     /**
@@ -2377,7 +2451,7 @@ class NotificationService
                     "Amount: %s\nDue Date: %s\nDays Remaining: %d\n%s\n" .
                     "Please make your payment before the due date to avoid any penalties.\n\n" .
                     "Thank you,\n%s Management",
-                    $data['formatted_amount'],
+                    $data['formatted_amount'] . $this->partWaivedMailLine($data),
                     $data['due_date'],
                     $data['days_remaining'],
                     !empty($data['formatted_credit_applied'])
@@ -2393,7 +2467,7 @@ class NotificationService
                     "Amount: %s\nDue Date: %s\n" .
                     "Please use direct wallet transfer with your tax code.\n\n" .
                     "Thank you,\n%s Management",
-                    $data['formatted_amount'],
+                    $data['formatted_amount'] . $this->partWaivedMailLine($data),
                     $data['due_date'],
                     $this->getCorpName()
                 )
@@ -2405,7 +2479,7 @@ class NotificationService
                     "Amount: %s\nDue Date: %s\nDays Overdue: %d\n\n" .
                     "Please make your payment as soon as possible.\n\n" .
                     "Thank you,\n%s Management",
-                    $data['formatted_amount'],
+                    $data['formatted_amount'] . $this->partWaivedMailLine($data),
                     $data['due_date'],
                     $data['days_overdue'],
                     $this->getCorpName()
@@ -3322,7 +3396,10 @@ class NotificationService
                 isset($data['help_url']) ? ['title' => 'How to Pay', 'value' => '<' . $data['help_url'] . '|Payment Guide>', 'short' => true] : null,
             ])),
             self::TYPE_TAX_REMINDER, self::TYPE_TAX_INVOICE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['title' => 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                ($data['show_amount'] ?? true) ? ['title' => !empty($data['formatted_part_waived']) ? 'Left to Pay' : 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['title' => 'Waived', 'value' => $data['formatted_part_waived'], 'short' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['title' => 'Already covered from balance', 'value' => $data['formatted_credit_applied'], 'short' => true]
                     : null,
@@ -3350,7 +3427,10 @@ class NotificationService
                 !empty($data['tax_page_url']) ? ['title' => 'Full list', 'value' => '<' . $data['tax_page_url'] . '|Outstanding tax>', 'short' => false] : null,
             ])),
             self::TYPE_TAX_OVERDUE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['title' => 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                ($data['show_amount'] ?? true) ? ['title' => !empty($data['formatted_part_waived']) ? 'Left to Pay' : 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['title' => 'Waived', 'value' => $data['formatted_part_waived'], 'short' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['title' => 'Already covered from balance', 'value' => $data['formatted_credit_applied'], 'short' => true]
                     : null,
@@ -3623,7 +3703,10 @@ class NotificationService
                 isset($data['help_url']) ? ['name' => '❓ How to Pay', 'value' => '[Payment Guide](' . $data['help_url'] . ')', 'inline' => true] : null,
             ])),
             self::TYPE_TAX_REMINDER => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['name' => '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                ($data['show_amount'] ?? true) ? ['name' => !empty($data['formatted_part_waived']) ? '💰 Left to Pay' : '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['name' => '🤝 Waived', 'value' => $data['formatted_part_waived'], 'inline' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['name' => '🐷 Already covered from balance', 'value' => $data['formatted_credit_applied'], 'inline' => true]
                     : null,
@@ -3633,7 +3716,10 @@ class NotificationService
                 isset($data['help_url']) ? ['name' => '❓ How to Pay', 'value' => '[Payment Guide](' . $data['help_url'] . ')', 'inline' => true] : null,
             ])),
             self::TYPE_TAX_INVOICE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['name' => '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                ($data['show_amount'] ?? true) ? ['name' => !empty($data['formatted_part_waived']) ? '💰 Left to Pay' : '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['name' => '🤝 Waived', 'value' => $data['formatted_part_waived'], 'inline' => true]
+                    : null,
                 ['name' => '📅 Due Date', 'value' => $data['due_date'], 'inline' => true],
                 isset($data['my_taxes_url']) ? ['name' => '📋 My Taxes', 'value' => '[View My Taxes](' . $data['my_taxes_url'] . ')', 'inline' => true] : null,
                 isset($data['help_url']) ? ['name' => '❓ How to Pay', 'value' => '[Payment Guide](' . $data['help_url'] . ')', 'inline' => true] : null,
@@ -3669,7 +3755,10 @@ class NotificationService
                     : null,
             ])),
             self::TYPE_TAX_OVERDUE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['name' => '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                ($data['show_amount'] ?? true) ? ['name' => !empty($data['formatted_part_waived']) ? '💰 Left to Pay' : '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['name' => '🤝 Waived', 'value' => $data['formatted_part_waived'], 'inline' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['name' => '🐷 Already covered from balance', 'value' => $data['formatted_credit_applied'], 'inline' => true]
                     : null,

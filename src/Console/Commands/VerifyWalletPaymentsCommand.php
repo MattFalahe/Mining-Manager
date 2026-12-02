@@ -649,7 +649,7 @@ class VerifyWalletPaymentsCommand extends Command
                 : max(0.0, round((float) $tax->amount_paid - $undone, 2));
 
             $settled = $paid > 0
-                && ((float) $tax->amount_owed - $paid) < PaymentAllocationService::SETTLED_TOLERANCE;
+                && ($tax->getAmountDue() - $paid) < PaymentAllocationService::SETTLED_TOLERANCE;
 
             $latest = PaymentAllocation::where('mining_tax_id', $taxId)
                 ->orderByDesc('allocated_at')

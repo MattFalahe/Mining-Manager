@@ -1309,7 +1309,9 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                             Collected stays what reached the wallet. Anything already paid on the bill goes back to
                             the member's balance, and exempting a bill now does the same. Tax Overview shows what
                             was waived this month, and reports show it on a line of its own. A waived or exempted
-                            bill can't be marked paid or sent a reminder. See Waiving a bill in this Help.
+                            bill can't be marked paid or sent a reminder. You can waive 25%, 50% or 75% of a bill
+                            instead of all of it: the member owes the rest, and their bill, My Taxes, the invoice and
+                            reminders show what was waived and what is left to pay. See Waiving a bill in this Help.
                         </li>
                         <li>
                             <strong>Assign to invoice.</strong> Assigning a wallet payment to a bill by hand answered
@@ -2055,15 +2057,26 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                     <ol class="step-by-step">
                         <li>On Tax Overview, find the bill and open it with the eye button. The rows on Tax Overview have no Waive button of their own.</li>
                         <li>On the bill's page, press <strong>Waive</strong>, under Mark as Paid.</li>
+                        <li>Pick how much of the bill to waive: 25%, 50%, 75% or 100%. The window says what the member will still owe.</li>
                         <li>Give a reason and press <strong>Waive</strong>.</li>
                     </ol>
                     <h5>Several at once</h5>
                     <ol class="step-by-step">
                         <li>On Tax Overview, tick the bills in the first column. A bar with the number selected appears under the table.</li>
-                        <li>Press <strong>Waive</strong> in that bar, give one reason for them all, and press <strong>Waive</strong>.</li>
-                        <li>A bill paid or let off already is left as it is, and the message says how many were.</li>
+                        <li>Press <strong>Waive</strong> in that bar, pick one share and give one reason for them all, and press <strong>Waive</strong>.</li>
+                        <li>A bill paid or let off already is left as it is, and the message says how many were. So is one already waived by the share you picked.</li>
                     </ol>
-                    <h5>What happens to the bill</h5>
+                    <h5>Waiving part of a bill</h5>
+                    <ul>
+                        <li>The share is of the whole bill, whatever was paid on it. Waiving 50% of a 100M bill with 30M paid lets 50M off and leaves 20M to pay.</li>
+                        <li>The bill stays open for the rest. It gets reminders, turns overdue if the rest isn't paid by its due date, and the wallet check pays it as usual. When the rest comes in it is paid.</li>
+                        <li>If more was paid than is now due, the bill is paid and what was paid beyond it goes back to the member's balance, as for a bill waived whole.</li>
+                        <li>The member sees the share waived and what is left to pay on the bill's page and My Taxes. The invoice, reminders and the overdue notice ask for what is left and say how much was waived, on Discord, Slack and EVE mail.</li>
+                        <li>While the bill is open, open Waive again to change the share either way, or pick None to take it off. Once it is paid, set it back to Unpaid with Change Status first.</li>
+                        <li>100% lets off whatever is left, as below. A bill waived in part is not let off: Manager Core hears <code>mining.tax_paid</code> once it is settled, not <code>mining.tax_written_off</code>.</li>
+                        <li>Like a bill with money on it, it keeps what it was for. Recalculating its period doesn't work it out again.</li>
+                    </ul>
+                    <h5>What happens to a bill waived whole</h5>
                     <ul>
                         <li>The whole bill is let off. Whatever was paid on it, from the wallet, from the member's balance or recorded by hand, goes back to the member's balance. The next wallet check pays their oldest open bill with it; with nothing open, their next bill draws it down.</li>
                         <li>The bill keeps who waived it, when and why, on its page, in its notes and in Tax Trace on the Diagnostic page.</li>

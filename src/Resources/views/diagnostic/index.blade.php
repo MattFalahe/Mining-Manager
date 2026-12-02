@@ -3259,7 +3259,7 @@ function runTaxTrace() {
                     </div>
                     <div class="col-md-3">
                         <strong>Paid:</strong> ${fmtISK(bill.amount_paid)} ISK
-                        ${bill.written_off > 0 ? '<br><strong>Let off:</strong> ' + fmtISK(bill.written_off) + ' ISK'
+                        ${bill.written_off > 0 ? '<br><strong>Let off:</strong> ' + fmtISK(bill.written_off) + ' ISK' + (bill.waived_share ? ' (' + bill.waived_share + '% waived, the rest still owed)' : '')
                             + (bill.written_off_at || bill.written_off_by ? '<br><small class="text-muted">' + (bill.written_off_at ? diagEscape(bill.written_off_at) : '') + (bill.written_off_by ? ' by ' + diagEscape(bill.written_off_by) : '') + '</small>' : '')
                             + (bill.written_off_reason ? '<br><small class="text-muted">Reason: ' + diagEscape(bill.written_off_reason) + '</small>' : '') : ''}
                         ${bill.calculated_at ? '<br><small class="text-muted">Worked out ' + bill.calculated_at + (bill.triggered_by ? ' by ' + diagEscape(bill.triggered_by) : '') + '</small>' : ''}

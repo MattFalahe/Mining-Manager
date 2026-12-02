@@ -1121,6 +1121,12 @@ class TaxCalculationService
             return 'payment received';
         }
 
+        // A share waived is a share of this bill as it stands. Recalculating
+        // it would move what the member was told they still owe.
+        if ($tax->isPartWaived()) {
+            return 'part waived';
+        }
+
         // Any code, whatever its status. 'used' means it was redeemed, which is
         // an even stronger reason to leave the invoice alone than 'active'.
         $hasCode = DB::table('mining_tax_codes')
@@ -1381,7 +1387,7 @@ class TaxCalculationService
             'total_owed' => $taxes->sum('amount_owed'),
             'total_paid' => $taxes->sum('amount_paid'),
             'outstanding' => $taxes->sum(function($tax) {
-                return $tax->amount_owed - $tax->amount_paid;
+                return $tax->getRemainingBalance();
             }),
             'count_unpaid' => $taxes->where('status', 'unpaid')->count(),
             'count_partial' => $taxes->where('status', 'partial')->count(),

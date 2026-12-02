@@ -420,6 +420,8 @@
                                         <small class="text-muted">ISK</small>
                                         @if($tax->isWrittenOff())
                                             <small class="d-block text-muted">{{ trans('mining-manager::taxes.amount_waived', ['amount' => number_format($tax->getWrittenOffAmount(), 2)]) }}</small>
+                                        @elseif($tax->isPartWaived())
+                                            <small class="d-block text-muted">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $tax->getPartWaivedShare(), 'amount' => number_format($tax->getPartWaived(), 2)]) }}</small>
                                         @endif
                                     </td>
                                     {{-- What still has to be paid, so nobody has to subtract the two
@@ -692,6 +694,19 @@
             </div>
             <div class="modal-body">
                 <p>{{ trans('mining-manager::taxes.bulk_waive_explain') }} <strong id="bulkWaiveCount">0</strong></p>
+                @if(\MiningManager\Models\MiningTax::recordsPartWaiver())
+                    <div class="form-group">
+                        <label class="d-block">{{ trans('mining-manager::taxes.waive_share') }}</label>
+                        <div class="btn-group btn-group-toggle btn-group-sm" data-toggle="buttons">
+                            @foreach(array_merge(\MiningManager\Models\MiningTax::PART_WAIVE_SHARES, [100]) as $share)
+                                <label class="btn btn-outline-light {{ $share === 100 ? 'active' : '' }}">
+                                    <input type="radio" name="bulkWaiveShare" value="{{ $share }}" {{ $share === 100 ? 'checked' : '' }}> {{ $share }}%
+                                </label>
+                            @endforeach
+                        </div>
+                        <small class="form-text text-muted">{{ trans('mining-manager::taxes.bulk_waive_share_help') }}</small>
+                    </div>
+                @endif
                 <div class="form-group mb-0">
                     <label for="bulkWaiveReason">{{ trans('mining-manager::taxes.waive_reason') }}</label>
                     <textarea class="form-control" id="bulkWaiveReason" rows="3" maxlength="255" placeholder="{{ trans('mining-manager::taxes.waive_reason_placeholder') }}"></textarea>
@@ -893,7 +908,7 @@ $(document).ready(function() {
         }
     });
 
-    // Bulk waive: one reason for every bill picked
+    // Bulk waive: one reason and one share for every bill picked
     $('#bulkWaive').on('click', function() {
         $('#bulkWaiveCount').text($('.tax-checkbox:checked').length);
         $('#bulkWaiveModal').appendTo('body').modal('show');
@@ -916,7 +931,7 @@ $(document).ready(function() {
         $.ajax({
             url: @json(route('mining-manager.taxes.bulk-waive')),
             method: 'POST',
-            data: { tax_ids: selectedIds, reason: reason },
+            data: { tax_ids: selectedIds, reason: reason, share: $('input[name="bulkWaiveShare"]:checked').val() || 100 },
             headers: {
                 'X-CSRF-TOKEN': $('meta[name="csrf-token"]').attr('content')
             },

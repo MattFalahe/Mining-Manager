@@ -1255,7 +1255,7 @@ class TaxController extends Controller
                 // whole ISK, so a figure typed from the page can come up a
                 // fraction short, and an exact comparison left that bill
                 // part paid over pennies, with a reminder every day.
-                $settled = round((float) $tax->amount_owed - $totalPaid, 2) < PaymentAllocationService::SETTLED_TOLERANCE;
+                $settled = round($tax->getAmountDue() - $totalPaid, 2) < PaymentAllocationService::SETTLED_TOLERANCE;
 
                 $tax->status = $settled ? 'paid' : 'partial';
                 $tax->amount_paid = $totalPaid;
@@ -1431,8 +1431,8 @@ class TaxController extends Controller
             $daysRemaining = (int) max(0, Carbon::now()->startOfDay()->diffInDays($dueDate->startOfDay(), false));
 
             // Ask for what is left, not what was originally charged, and say
-            // how much of it their balance already met.
-            $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+            // how much of it their balance already met and how much was waived.
+            $outstanding = $tax->getRemainingBalance();
             $creditApplied = round((float) PaymentAllocation::where('mining_tax_id', $tax->id)
                 ->where('source', PaymentAllocation::SOURCE_CREDIT)
                 ->sum('amount'), 2);
@@ -1442,7 +1442,7 @@ class TaxController extends Controller
                 $outstanding,
                 $dueDate,
                 $daysRemaining,
-                ['credit_applied' => $creditApplied]
+                ['credit_applied' => $creditApplied] + NotificationService::partWaivedContext(collect([$tax]))
             );
 
             // Update reminder tracking on the tax record
@@ -1510,7 +1510,7 @@ class TaxController extends Controller
                         continue;
                     }
 
-                    $owed = (float) $tax->amount_owed;
+                    $owed = $tax->getAmountDue();
                     $alreadyPaid = (float) ($tax->amount_paid ?? 0);
                     $delta = round($owed - $alreadyPaid, 2);
 
@@ -1579,16 +1579,19 @@ class TaxController extends Controller
     }
 
     /**
-     * Let a bill off: what is left on it will not be collected. What was paid
-     * on it stays paid, and nothing is recorded as collected.
+     * Let a bill off, whole or a share of it: that part will not be collected.
+     * Nothing is recorded as collected, and what was paid beyond what is still
+     * due moves to the member's balance. Share 0 takes a part waiver off.
      */
     public function waive(Request $request, $id)
     {
         try {
             $validated = $request->validate([
                 'reason' => 'required|string|max:255',
+                'share' => 'nullable|integer|in:0,' . implode(',', MiningTax::PART_WAIVE_SHARES) . ',100',
             ]);
 
+            $share = (int) ($validated['share'] ?? 100);
             $user = auth()->user();
             $userName = $user->main_character->name ?? $user->name ?? 'Unknown';
 
@@ -1597,21 +1600,22 @@ class TaxController extends Controller
                 $validated['reason'],
                 (int) $user->id,
                 $userName,
-                $user->main_character_id ?: $user->id
+                $user->main_character_id ?: $user->id,
+                $share
             );
 
-            Log::info('Tax waived', [
+            Log::info($share === 0 ? 'Tax waiver taken off' : 'Tax waived', [
                 'tax_id' => (int) $id,
+                'share' => $share,
                 'waived' => $result['waived'],
+                'left_to_pay' => $result['left'],
                 'moved_to_balance' => $result['moved'],
                 'left_on_bill' => $result['stays'],
                 'waived_by' => $userName,
                 'reason' => $validated['reason'],
             ]);
 
-            $message = trans('mining-manager::taxes.waived_success', [
-                'amount' => number_format($result['waived'], 0),
-            ]);
+            $message = $this->waivedMessage($result);
             if ($result['moved'] > 0) {
                 $message .= ' ' . $this->letOffMovedMessage($result['moved']);
             }
@@ -1648,8 +1652,9 @@ class TaxController extends Controller
     }
 
     /**
-     * Let several bills off with one reason. Each is waived on its own, so a
-     * bill paid or let off already is passed over without holding up the rest.
+     * Let several bills off with one reason and one share. Each is waived on
+     * its own, so a bill paid, let off already or already at that share is
+     * passed over without holding up the rest.
      */
     public function bulkWaive(Request $request)
     {
@@ -1658,8 +1663,10 @@ class TaxController extends Controller
                 'tax_ids' => 'required|array|min:1',
                 'tax_ids.*' => 'integer|min:1',
                 'reason' => 'required|string|max:255',
+                'share' => 'nullable|integer|in:' . implode(',', MiningTax::PART_WAIVE_SHARES) . ',100',
             ]);
 
+            $share = (int) ($validated['share'] ?? 100);
             $user = auth()->user();
             $userName = $user->main_character->name ?? $user->name ?? 'Unknown';
             $waiver = app(TaxWaiver::class);
@@ -1668,13 +1675,15 @@ class TaxController extends Controller
             $skipped = 0;
             $total = 0.0;
             $moved = 0.0;
+            $left = 0.0;
 
             foreach (array_unique(array_map('intval', $validated['tax_ids'])) as $taxId) {
                 try {
-                    $result = $waiver->waive($taxId, $validated['reason'], (int) $user->id, $userName, $user->main_character_id ?: $user->id);
+                    $result = $waiver->waive($taxId, $validated['reason'], (int) $user->id, $userName, $user->main_character_id ?: $user->id, $share);
                     $count++;
                     $total += $result['waived'];
                     $moved += $result['moved'];
+                    $left += $result['left'];
                 } catch (\DomainException | \Illuminate\Database\Eloquent\ModelNotFoundException $e) {
                     $skipped++;
                 }
@@ -1683,21 +1692,32 @@ class TaxController extends Controller
             Log::info('Taxes bulk waived', [
                 'count' => $count,
                 'skipped' => $skipped,
+                'share' => $share,
                 'waived' => round($total, 2),
+                'left_to_pay' => round($left, 2),
                 'moved_to_balance' => round($moved, 2),
                 'waived_by' => $userName,
                 'reason' => $validated['reason'],
             ]);
 
-            $message = trans('mining-manager::taxes.bulk_waived_success', [
-                'count' => $count,
-                'amount' => number_format($total, 0),
-            ]);
+            $message = $share === 100
+                ? trans('mining-manager::taxes.bulk_waived_success', [
+                    'count' => $count,
+                    'amount' => number_format($total, 0),
+                ])
+                : trans('mining-manager::taxes.bulk_waived_part_success', [
+                    'count' => $count,
+                    'share' => $share,
+                    'amount' => number_format($total, 0),
+                    'left' => number_format($left, 0),
+                ]);
             if ($moved > 0) {
                 $message .= ' ' . trans('mining-manager::taxes.bulk_let_off_moved', ['moved' => number_format($moved, 0)]);
             }
             if ($skipped > 0) {
-                $message .= ' ' . trans('mining-manager::taxes.bulk_waived_skipped', ['count' => $skipped]);
+                $message .= ' ' . trans($share === 100
+                    ? 'mining-manager::taxes.bulk_waived_skipped'
+                    : 'mining-manager::taxes.bulk_waived_part_skipped', ['count' => $skipped, 'share' => $share]);
             }
 
             return response()->json([
@@ -1719,6 +1739,35 @@ class TaxController extends Controller
                 'error' => $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * What a waive did, in a line: let off whole, a share of it, or a part
+     * waiver taken off.
+     *
+     * @param array{share: int, waived: float, left: float} $result
+     */
+    private function waivedMessage(array $result): string
+    {
+        if ($result['share'] === 100) {
+            return trans('mining-manager::taxes.waived_success', [
+                'amount' => number_format($result['waived'], 0),
+            ]);
+        }
+
+        if ($result['share'] === 0) {
+            return trans('mining-manager::taxes.waiver_taken_off', [
+                'left' => number_format($result['left'], 0),
+            ]);
+        }
+
+        return trans($result['left'] > 0
+            ? 'mining-manager::taxes.waived_part_success'
+            : 'mining-manager::taxes.waived_part_settled', [
+            'share' => $result['share'],
+            'amount' => number_format($result['waived'], 0),
+            'left' => number_format($result['left'], 0),
+        ]);
     }
 
     /**
@@ -1762,9 +1811,7 @@ class TaxController extends Controller
 
             foreach ($taxesByCharacter as $characterId => $characterTaxes) {
                 try {
-                    $totalOwed = round($characterTaxes->sum(
-                        fn ($t) => max(0, (float) $t->amount_owed - (float) ($t->amount_paid ?? 0))
-                    ), 2);
+                    $totalOwed = round($characterTaxes->sum(fn ($t) => $t->getRemainingBalance()), 2);
 
                     if ($totalOwed <= 0) {
                         continue;
@@ -1784,7 +1831,7 @@ class TaxController extends Controller
                         (float) $totalOwed,
                         $dueDate,
                         $daysRemaining,
-                        ['credit_applied' => $creditApplied]
+                        ['credit_applied' => $creditApplied] + NotificationService::partWaivedContext($characterTaxes)
                     );
 
                     // Update reminder tracking on each tax record
@@ -2754,7 +2801,7 @@ class TaxController extends Controller
         $features = $this->getFeatureFlags();
 
         // SeAT keeps the user's main character name on the user.
-        $writtenOffBy = $tax->isWrittenOff() && $tax->written_off_by
+        $writtenOffBy = ($tax->isWrittenOff() || $tax->isPartWaived()) && $tax->written_off_by
             ? DB::table('users')->where('id', $tax->written_off_by)->value('name')
             : null;
 
@@ -3238,7 +3285,7 @@ class TaxController extends Controller
             // Reading the figures rather than trusting the status alone, because
             // a hand-assigned payment is exactly the case where the two can
             // disagree.
-            $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+            $outstanding = $tax->getRemainingBalance();
 
             if ($tax->status !== 'paid' && $outstanding > 1) {
                 return response()->json([
@@ -3424,7 +3471,7 @@ class TaxController extends Controller
                     $tax->amount_paid = $left;
 
                     if ($left > 0) {
-                        $settled = round((float) $tax->amount_owed - $left, 2) < PaymentAllocationService::SETTLED_TOLERANCE;
+                        $settled = round($tax->getAmountDue() - $left, 2) < PaymentAllocationService::SETTLED_TOLERANCE;
                         $tax->status = $settled ? 'paid' : 'partial';
                     } else {
                         $tax->paid_at = null;
@@ -3447,10 +3494,11 @@ class TaxController extends Controller
 
                 // If marking as paid, set payment date and deactivate tax codes
                 if ($validated['status'] === 'paid' && $oldStatus !== 'paid') {
-                    $delta = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                    // What is due, so a part waived is not recorded as paid.
+                    $delta = round($tax->getAmountDue() - (float) ($tax->amount_paid ?? 0), 2);
 
                     $tax->paid_at = Carbon::now();
-                    $tax->amount_paid = $tax->amount_owed;
+                    $tax->amount_paid = max((float) ($tax->amount_paid ?? 0), $tax->getAmountDue());
 
                     // Same reason as markPaid(): keep amount_paid and the
                     // payments recorded against it in step.
@@ -3664,6 +3712,7 @@ class TaxController extends Controller
                         'status' => $tax->status,
                         'due_date' => $tax->due_date ? Carbon::parse($tax->due_date)->format('Y-m-d') : null,
                         'paid_at' => $tax->paid_at ? Carbon::parse($tax->paid_at)->format('Y-m-d') : null,
+                        'waived' => $tax->getWrittenOffAmount(),
                     ];
                 });
 
@@ -3685,7 +3734,9 @@ class TaxController extends Controller
                 $file = fopen('php://output', 'w');
 
                 // Headers
-                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At']);
+                // Waived goes last, so a script reading the older columns by
+                // position still finds them where they were.
+                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At', 'Waived']);
 
                 // Data rows
                 foreach ($taxes as $tax) {
@@ -3699,6 +3750,7 @@ class TaxController extends Controller
                         $tax->status,
                         $tax->due_date,
                         $tax->paid_at,
+                        $tax->getWrittenOffAmount(),
                     ]);
                 }
 
@@ -3755,6 +3807,7 @@ class TaxController extends Controller
                         'status' => $tax->status,
                         'due_date' => $tax->due_date ? Carbon::parse($tax->due_date)->format('Y-m-d') : null,
                         'paid_at' => $tax->paid_at ? Carbon::parse($tax->paid_at)->format('Y-m-d') : null,
+                        'waived' => $tax->getWrittenOffAmount(),
                     ];
                 });
 
@@ -3775,7 +3828,9 @@ class TaxController extends Controller
             $callback = function() use ($taxes) {
                 $file = fopen('php://output', 'w');
 
-                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At']);
+                // Waived goes last, so a script reading the older columns by
+                // position still finds them where they were.
+                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At', 'Waived']);
 
                 foreach ($taxes as $tax) {
                     fputcsv($file, [
@@ -3788,6 +3843,7 @@ class TaxController extends Controller
                         $tax->status,
                         $tax->due_date,
                         $tax->paid_at,
+                        $tax->getWrittenOffAmount(),
                     ]);
                 }
 
@@ -3832,7 +3888,13 @@ class TaxController extends Controller
             $receipt .= "Character: " . app(\MiningManager\Services\Character\CharacterNames::class)->nameOrId($tax->character_id) . "\n";
             $receipt .= "Period: " . ($tax->formatted_period ?? Carbon::parse($tax->month)->format('F Y')) . "\n";
             $receipt .= "Amount Owed: " . number_format($tax->amount_owed, 2) . " ISK\n";
+            if ($tax->isPartWaived()) {
+                $receipt .= "Waived: " . number_format($tax->getPartWaived(), 2) . " ISK (" . $tax->getPartWaivedShare() . "%)\n";
+            }
             $receipt .= "Amount Paid: " . number_format($tax->amount_paid ?? 0, 2) . " ISK\n";
+            if ($tax->isPartWaived() && in_array($tax->status, MiningTax::OUTSTANDING_STATUSES, true)) {
+                $receipt .= "Left to Pay: " . number_format($tax->getRemainingBalance(), 2) . " ISK\n";
+            }
             $receipt .= "Status: " . strtoupper($tax->status) . "\n";
             $receipt .= "Due Date: " . ($tax->due_date ?? 'N/A') . "\n";
             $receipt .= "Paid At: " . ($tax->paid_at ?? 'N/A') . "\n";

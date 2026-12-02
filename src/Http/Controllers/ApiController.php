@@ -271,10 +271,11 @@ class ApiController extends Controller
                 'miners' => MiningLedger::where('date', '>=', $thisMonth)->distinct('character_id')->count(),
             ],
             'taxes' => [
-                'unpaid' => MiningTax::where('status', 'unpaid')->sum('amount_owed'),
-                'overdue' => MiningTax::where('status', 'overdue')->sum('amount_owed'),
+                // What is due, so a part waived is not counted as owed.
+                'unpaid' => MiningTax::where('status', 'unpaid')->sum(DB::raw(MiningTax::amountDueSql())),
+                'overdue' => MiningTax::where('status', 'overdue')->sum(DB::raw(MiningTax::amountDueSql())),
                 // What is left to pay on part-paid bills, which neither figure above holds.
-                'partial' => (float) MiningTax::where('status', 'partial')->sum(DB::raw('amount_owed - amount_paid')),
+                'partial' => (float) MiningTax::where('status', 'partial')->sum(DB::raw(MiningTax::amountDueSql() . ' - amount_paid')),
                 'paid_this_month' => MiningTax::where('status', 'paid')
                     ->where('paid_at', '>=', $thisMonth)
                     ->sum('amount_paid'),
@@ -339,7 +340,9 @@ class ApiController extends Controller
             'taxes' => [
                 'total_owed' => $taxes->sum('amount_owed'),
                 'total_paid' => $taxes->sum('amount_paid'),
-                'unpaid' => $taxes->where('status', 'unpaid')->sum('amount_owed'),
+                // Let off, whole or in part, so never collected.
+                'total_waived' => round((float) $taxes->sum(fn ($tax) => $tax->getWrittenOffAmount()), 2),
+                'unpaid' => round((float) $taxes->where('status', 'unpaid')->sum(fn ($tax) => $tax->getAmountDue()), 2),
                 // Everything still owed: unpaid, overdue and what is left on part-paid bills.
                 'outstanding' => round((float) $taxes->whereIn('status', MiningTax::OUTSTANDING_STATUSES)
                     ->sum(fn ($tax) => $tax->getRemainingBalance()), 2),

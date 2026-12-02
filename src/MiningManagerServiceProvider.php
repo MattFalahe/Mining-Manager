@@ -487,6 +487,8 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
                             'period_end'   => optional($tax->period_end)->toDateString(),
                             'amount_owed'  => (float) $tax->amount_owed,
                             'amount_paid'  => (float) $tax->amount_paid,
+                            // Owed less paid is wrong once part of a bill is waived.
+                            'outstanding'  => $tax->getRemainingBalance(),
                             'status'       => $tax->status,
                             'due_date'     => optional($tax->due_date)->toDateString(),
                         ];

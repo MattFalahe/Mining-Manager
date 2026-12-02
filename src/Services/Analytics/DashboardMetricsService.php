@@ -122,10 +122,13 @@ class DashboardMetricsService
     public function getTaxMetrics(): array
     {
         $thisMonth = Carbon::now()->startOfMonth();
+        // Nothing is paid on unpaid or overdue bills, so what they still owe
+        // is the bill less any part waived.
+        $due = MiningTax::amountDueSql();
 
         $stats = MiningTax::selectRaw("
-            COALESCE(SUM(CASE WHEN status = 'unpaid' THEN amount_owed ELSE 0 END), 0) as total_unpaid,
-            COALESCE(SUM(CASE WHEN status = 'overdue' THEN amount_owed ELSE 0 END), 0) as total_overdue,
+            COALESCE(SUM(CASE WHEN status = 'unpaid' THEN {$due} ELSE 0 END), 0) as total_unpaid,
+            COALESCE(SUM(CASE WHEN status = 'overdue' THEN {$due} ELSE 0 END), 0) as total_overdue,
             COALESCE(SUM(CASE WHEN status = 'paid' AND paid_at >= ? THEN amount_paid ELSE 0 END), 0) as paid_this_month,
             COUNT(CASE WHEN status = 'unpaid' THEN 1 END) as unpaid_count,
             COUNT(CASE WHEN status = 'overdue' THEN 1 END) as overdue_count

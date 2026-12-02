@@ -69,7 +69,7 @@
                                             // on a settled invoice with nothing able to close it.
                                             $codeTax = $code->miningTax;
                                             $codeOutstanding = $codeTax
-                                                ? round((float) $codeTax->amount_owed - (float) ($codeTax->amount_paid ?? 0), 2)
+                                                ? $codeTax->getRemainingBalance()
                                                 : null;
                                             $codeSettled = $codeTax && ($codeTax->status === 'paid' || $codeOutstanding <= 1);
                                         @endphp

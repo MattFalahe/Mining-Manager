@@ -183,7 +183,7 @@ return [
     'admin_controls_title' => 'Admin Tax Management',
     'admin_controls_desc' => 'Administrators have additional controls on the Tax Overview and Tax Details pages:',
     'admin_control_delete' => 'Delete — Remove a tax record entirely. Useful for incorrectly created records. A bill with any payment recorded against it cannot be deleted.',
-    'admin_control_mark_paid' => 'Mark as Paid — Manually mark a tax as paid with optional notes (e.g., "Paid via contract" or "Waived"). This also marks any active tax codes as "used" to prevent the wallet verification from double-processing.',
+    'admin_control_mark_paid' => 'Mark as Paid — Manually mark a tax as paid with optional notes (e.g., "Paid via contract"). This also marks any active tax codes as "used" to prevent the wallet verification from double-processing. To let all or part of a bill off, use Waive instead.',
     'admin_control_status' => 'Change Status — Change a tax record\'s status (unpaid, paid, overdue, waived). Changing to "paid" also marks tax codes as used.',
 
     // Daily Summaries as Source of Truth
@@ -300,7 +300,7 @@ return [
     'assign_payment_effect_5' => 'A payment record is written against every invoice it touched. The invoice detail page shows the full list under Payments received.',
     'assign_payment_undo' => 'Undo assignment, beside a payment assigned by hand in Wallet Transactions with the list switched to All, takes it off again and puts it back on the pending list, for directors and admins. A bill it had closed opens again with its payment code live. Credit the member has already spent can\'t be undone.',
     'new_badge' => 'NEW in v3.0.1',
-    'assign_payment_vs_mark_paid' => 'Assign to invoice versus Mark as Paid: Mark as Paid settles the invoice but has no connection to the ISK that arrived, so the transfer keeps sitting in the pending queue and you have to dismiss it separately. Assign to invoice ties the two together. Use Mark as Paid for payments that never went through the wallet at all, such as a contract or a waiver.',
+    'assign_payment_vs_mark_paid' => 'Assign to invoice versus Mark as Paid: Mark as Paid settles the invoice but has no connection to the ISK that arrived, so the transfer keeps sitting in the pending queue and you have to dismiss it separately. Assign to invoice ties the two together. Use Mark as Paid for payments that never went through the wallet at all, such as a contract. To let all or part of a bill off, use Waive.',
 
     // Verification cutover
     'verification_cutover' => 'The Verification Cutover',

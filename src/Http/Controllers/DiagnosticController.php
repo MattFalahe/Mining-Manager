@@ -2624,8 +2624,8 @@ class DiagnosticController extends Controller
             $byStatus = $taxRecords->groupBy('status')->map->count();
             $totalOwed = $taxRecords->sum('amount_owed');
             $totalPaid = $taxRecords->sum('amount_paid');
-            // Waived and exempted bills are not being collected, so they are
-            // no shortfall in the rate.
+            // What was waived, whole or in part, or exempted is not being
+            // collected, so it is no shortfall in the rate.
             $totalWaived = $taxRecords->sum(fn ($tax) => $tax->getWrittenOffAmount());
             $toCollect = $totalOwed - $totalWaived;
 

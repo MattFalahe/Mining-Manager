@@ -636,7 +636,7 @@ $(document).on('change', '#rpTaxId', function() {
                                 $period = $tax->period_start
                                     ? $tax->period_start->format('M d') . ' - ' . $tax->period_end->format('M d, Y')
                                     : ($tax->month ? $tax->month->format('M Y') : 'Unknown');
-                                $remaining = (float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0);
+                                $remaining = $tax->getRemainingBalance();
                                 $statusBadge = $tax->status === 'overdue' ? '(overdue)' : ($tax->status === 'partial' ? '(partial)' : '');
                             @endphp
                             <option value="{{ $tax->id }}" data-remaining="{{ $remaining }}">
@@ -734,11 +734,11 @@ $(document).on('change', '#rpTaxId', function() {
                                         @php
                                             $charName = $tax->character_name;
                                             $period = $tax->period_start ? $tax->period_start->format('M d') . ' - ' . $tax->period_end->format('M d, Y') : ($tax->month ? $tax->month->format('M Y') : 'Unknown');
-                                            $remaining = (float)$tax->amount_owed - (float)($tax->amount_paid ?? 0);
+                                            $remaining = $tax->getRemainingBalance();
                                             $statusBadge = $tax->status === 'overdue' ? '(overdue)' : ($tax->status === 'partial' ? '(partial)' : '');
                                         @endphp
                                         <option value="{{ $tax->id }}"
-                                                data-amount="{{ $tax->amount_owed }}"
+                                                data-amount="{{ $tax->getAmountDue() }}"
                                                 data-remaining="{{ $remaining }}">
                                             {{ $statusBadge }} {{ $charName }} &mdash; {{ $period }} &mdash; {{ number_format($remaining, 2) }} ISK remaining
                                         </option>

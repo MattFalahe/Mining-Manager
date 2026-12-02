@@ -227,7 +227,7 @@ class PaymentAllocationService
                     continue;
                 }
 
-                $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                $outstanding = $tax->getRemainingBalance();
 
                 if ($outstanding < self::SETTLED_TOLERANCE) {
                     continue;
@@ -369,7 +369,7 @@ class PaymentAllocationService
                     continue;
                 }
 
-                $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                $outstanding = $tax->getRemainingBalance();
 
                 if ($outstanding < self::SETTLED_TOLERANCE) {
                     continue;
@@ -495,7 +495,7 @@ class PaymentAllocationService
     protected function creditTax(MiningTax $tax, float $slice, ?int $transactionId, $transactionDate): void
     {
         $newPaid = round((float) ($tax->amount_paid ?? 0) + $slice, 2);
-        $settled = ((float) $tax->amount_owed - $newPaid) < self::SETTLED_TOLERANCE;
+        $settled = ($tax->getAmountDue() - $newPaid) < self::SETTLED_TOLERANCE;
 
         // Credit drawdowns have no wallet transaction behind them, so leave the
         // column null rather than writing a zero that reads like a real id.
@@ -540,7 +540,7 @@ class PaymentAllocationService
                 return;
             }
 
-            $outstanding = round((float) $locked->amount_owed - (float) ($locked->amount_paid ?? 0), 2);
+            $outstanding = $locked->getRemainingBalance();
 
             if ($outstanding < self::SETTLED_TOLERANCE) {
                 return;
@@ -646,6 +646,87 @@ class PaymentAllocationService
         return $this->holdPaymentsOfBill($tax, true, $actorId, $notes);
     }
 
+    /**
+     * Take what was paid on a bill beyond what is due on it now that part of
+     * it was waived, and hold it for the member the same way as for a bill
+     * let off whole. Only the excess moves, newest payment first, so what is
+     * left on the bill is still what the member paid towards their share.
+     * A payment cut in two keeps its transaction id on both halves, so
+     * undoing it later still finds every part of it.
+     *
+     * Call inside the caller's transaction, with the bill locked.
+     *
+     * @return float how much was taken off
+     */
+    public function holdExcessOfPartWaivedBill(MiningTax $tax, float $excess, ?int $actorId = null, ?string $notes = null): float
+    {
+        $excess = round($excess, 2);
+
+        if ($excess < self::SETTLED_TOLERANCE) {
+            return 0.0;
+        }
+
+        $slices = PaymentAllocation::where('mining_tax_id', $tax->id)
+            ->orderByDesc('allocated_at')
+            ->orderByDesc('id')
+            ->lockForUpdate()
+            ->get();
+
+        $held = [];
+        $moved = 0.0;
+
+        foreach ($slices as $slice) {
+            $need = round($excess - $moved, 2);
+
+            if ($need < 0.01) {
+                break;
+            }
+
+            $amount = round((float) $slice->amount, 2);
+            $take = round(min($amount, $need), 2);
+
+            if ($take <= 0) {
+                continue;
+            }
+
+            if ($take >= $amount) {
+                $slice->delete();
+            } else {
+                $slice->update(['amount' => round($amount - $take, 2)]);
+            }
+
+            $key = $slice->character_id . ':' . ($slice->transaction_id ?? '');
+            $held[$key] = [
+                'character_id' => (int) $slice->character_id,
+                'transaction_id' => $slice->transaction_id,
+                'amount' => round(($held[$key]['amount'] ?? 0) + $take, 2),
+            ];
+            $moved = round($moved + $take, 2);
+        }
+
+        foreach ($held as $group) {
+            PaymentCredit::create([
+                'character_id' => $group['character_id'],
+                'transaction_id' => $group['transaction_id'],
+                'amount' => $group['amount'],
+                'remaining' => $group['amount'],
+                'source' => PaymentCredit::SOURCE_REOPENED,
+                'created_by' => $actorId,
+                'notes' => $notes,
+            ]);
+        }
+
+        if ($moved > 0) {
+            Log::info('Mining Manager: payments beyond what is due taken off a bill waived in part and held for the member', [
+                'tax_id' => (int) $tax->id,
+                'character_id' => (int) $tax->character_id,
+                'amount' => $moved,
+            ]);
+        }
+
+        return $moved;
+    }
+
     private function holdPaymentsOfBill(MiningTax $tax, bool $byHandToo, ?int $actorId, ?string $notes): float
     {
         // Reopening is how Mark as Paid is undone, so what was recorded by
@@ -738,7 +819,7 @@ class PaymentAllocationService
                         continue;
                     }
 
-                    $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                    $outstanding = $tax->getRemainingBalance();
 
                     if ($outstanding < self::SETTLED_TOLERANCE) {
                         continue;
@@ -841,7 +922,7 @@ class PaymentAllocationService
                 }
 
                 $newPaid = round(max(0, (float) ($tax->amount_paid ?? 0) - (float) $allocation->amount), 2);
-                $settled = ((float) $tax->amount_owed - $newPaid) < self::SETTLED_TOLERANCE;
+                $settled = ($tax->getAmountDue() - $newPaid) < self::SETTLED_TOLERANCE;
 
                 $tax->update([
                     'amount_paid' => $newPaid,

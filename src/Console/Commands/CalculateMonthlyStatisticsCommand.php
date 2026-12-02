@@ -257,7 +257,7 @@ class CalculateMonthlyStatisticsCommand extends Command
                 SUM(amount_owed) as tax_owed,
                 SUM(CASE WHEN status = "paid" THEN amount_owed ELSE 0 END) as tax_paid,
                 SUM(CASE WHEN status = "pending" THEN amount_owed ELSE 0 END) as tax_pending,
-                SUM(CASE WHEN status = "overdue" THEN amount_owed ELSE 0 END) as tax_overdue
+                SUM(CASE WHEN status = "overdue" THEN ' . MiningTax::amountDueSql() . ' ELSE 0 END) as tax_overdue
             ')
             ->first();
 
@@ -347,7 +347,7 @@ class CalculateMonthlyStatisticsCommand extends Command
                 SUM(amount_owed) as tax_owed,
                 SUM(CASE WHEN status = "paid" THEN amount_owed ELSE 0 END) as tax_paid,
                 SUM(CASE WHEN status = "pending" THEN amount_owed ELSE 0 END) as tax_pending,
-                SUM(CASE WHEN status = "overdue" THEN amount_owed ELSE 0 END) as tax_overdue
+                SUM(CASE WHEN status = "overdue" THEN ' . MiningTax::amountDueSql() . ' ELSE 0 END) as tax_overdue
             ')
             ->first();
 

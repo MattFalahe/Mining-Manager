@@ -33,7 +33,7 @@ class TaxTotals
         $totals = ['owed' => 0.0, 'owed_count' => 0, 'overdue' => 0.0, 'overdue_count' => 0];
 
         $open = (clone $bills)->outstanding()
-            ->get(['id', 'status', 'amount_owed', 'amount_paid', 'due_date', 'period_end', 'month']);
+            ->get(array_merge(['id', 'status', 'due_date', 'period_end', 'month'], MiningTax::moneyColumns()));
 
         foreach ($open as $bill) {
             $late = $bill->status === 'overdue'
@@ -90,9 +90,10 @@ class TaxTotals
 
     /**
      * What was let off on a set of bills during this calendar month, waived
-     * or exempted, and on how many bills. Counted in the month it was let off,
-     * as Collected counts a payment in the month it arrived. A bill let off
-     * before that was recorded has no date, so it is in no month.
+     * whole or in part, or exempted, and on how many bills. Counted in the
+     * month it was let off, as Collected counts a payment in the month it
+     * arrived. A bill let off before that was recorded has no date, so it is
+     * in no month.
      *
      * @param \Illuminate\Database\Eloquent\Builder $bills already scoped to whoever is looking
      * @return array{amount: float, bills: int}
@@ -103,10 +104,18 @@ class TaxTotals
             return ['amount' => 0.0, 'bills' => 0];
         }
 
+        $partWaiver = MiningTax::recordsPartWaiver();
+
         $letOff = (clone $bills)
-            ->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES)
+            ->where(function ($q) use ($partWaiver) {
+                $q->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES);
+
+                if ($partWaiver) {
+                    $q->orWhere('waived_amount', '>', 0);
+                }
+            })
             ->whereBetween('written_off_at', [Carbon::now()->startOfMonth(), Carbon::now()->endOfMonth()])
-            ->get(['id', 'status', 'amount_owed', 'amount_paid']);
+            ->get(array_merge(['id', 'status'], MiningTax::moneyColumns()));
 
         return [
             'amount' => round($letOff->sum(fn (MiningTax $bill) => $bill->getWrittenOffAmount()), 2),

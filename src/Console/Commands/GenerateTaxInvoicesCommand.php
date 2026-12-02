@@ -122,7 +122,7 @@ class GenerateTaxInvoicesCommand extends Command
                     // partly settled invoice those are different numbers, and
                     // quoting the original asks the member to pay twice for the
                     // part they already covered.
-                    $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                    $outstanding = $tax->getRemainingBalance();
 
                     if ($outstanding <= 0) {
                         continue;

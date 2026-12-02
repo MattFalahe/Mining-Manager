@@ -261,8 +261,9 @@ class ReportGenerationService
         $totalOwed = $taxes->sum('amount_owed');
         $totalPaid = $taxes->sum('amount_paid');
 
-        // A bill waived or exempted is not going to be collected, so it is
-        // neither unpaid nor a shortfall in the collection rate.
+        // What was waived, whole or in part, or exempted is not going to be
+        // collected, so it is neither unpaid nor a shortfall in the
+        // collection rate.
         $waived = round($taxes->sum(fn (MiningTax $tax) => $tax->getWrittenOffAmount()), 2);
         $toCollect = $totalOwed - $waived;
 
@@ -273,7 +274,7 @@ class ReportGenerationService
             'total_paid' => $totalPaid,
             'waived' => $waived,
             'unpaid' => max(0, round($toCollect - $totalPaid, 2)),
-            'overdue' => $taxes->where('status', 'overdue')->sum('amount_owed'),
+            'overdue' => round($taxes->where('status', 'overdue')->sum(fn (MiningTax $tax) => $tax->getRemainingBalance()), 2),
             'collection_rate' => $toCollect > 0
                 ? round(($totalPaid / $toCollect) * 100, 1)
                 : 0,

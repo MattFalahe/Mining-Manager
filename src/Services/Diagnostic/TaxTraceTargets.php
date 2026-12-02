@@ -199,7 +199,7 @@ class TaxTraceTargets
             ? DB::table('corporation_infos')->whereIn('corporation_id', $profiles)->get(['corporation_id', 'name', 'ticker'])->keyBy('corporation_id')
             : collect();
 
-        $letOffBy = $bills->filter(fn (MiningTax $bill) => $bill->isWrittenOff() && $bill->written_off_by)
+        $letOffBy = $bills->filter(fn (MiningTax $bill) => $bill->getWrittenOffAmount() > 0 && $bill->written_off_by)
             ->pluck('written_off_by')
             ->unique()
             ->values()
@@ -209,6 +209,9 @@ class TaxTraceTargets
             : collect();
 
         return $bills->map(function (MiningTax $bill) use ($codes, $corporations, $userNames) {
+            // Who let it off, when and why go with any bill let off, whole or
+            // in part; a bill waived in part says so on the bill too.
+            $letOff = $bill->isWrittenOff() || $bill->isPartWaived();
             $start = Carbon::parse($bill->period_start ?? $bill->month);
             $end = $bill->period_end ? Carbon::parse($bill->period_end) : $start->copy()->endOfMonth();
             $type = $bill->period_type ?? 'monthly';
@@ -230,9 +233,10 @@ class TaxTraceTargets
                 'amount_paid' => (float) $bill->amount_paid,
                 'status' => $bill->status,
                 'written_off' => $bill->getWrittenOffAmount(),
-                'written_off_at' => $bill->isWrittenOff() && $bill->written_off_at ? $bill->written_off_at->format('Y-m-d H:i') : null,
-                'written_off_by' => $bill->isWrittenOff() && $bill->written_off_by ? ($userNames[$bill->written_off_by] ?? null) : null,
-                'written_off_reason' => $bill->isWrittenOff() ? $bill->written_off_reason : null,
+                'waived_share' => $bill->getPartWaivedShare(),
+                'written_off_at' => $letOff && $bill->written_off_at ? $bill->written_off_at->format('Y-m-d H:i') : null,
+                'written_off_by' => $letOff && $bill->written_off_by ? ($userNames[$bill->written_off_by] ?? null) : null,
+                'written_off_reason' => $letOff ? $bill->written_off_reason : null,
                 'deleted' => $bill->trashed(),
                 'due_date' => $bill->due_date ? $bill->due_date->format('Y-m-d') : null,
                 'paid_at' => $bill->paid_at ? $bill->paid_at->format('Y-m-d H:i') : null,

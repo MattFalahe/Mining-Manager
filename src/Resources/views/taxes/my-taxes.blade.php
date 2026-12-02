@@ -116,13 +116,16 @@
                                     <span class="info-box-text">{{ trans('mining-manager::taxes.current_balance') }}</span>
                                     <span class="info-box-number">{{ number_format($currentTax ? $currentTax->getRemainingBalance() : 0, 2) }}</span>
                                     <small>
-                                        @if($currentTax && $currentTax->status !== 'paid' && (float) $currentTax->amount_paid > 0)
+                                        @if($currentTax && $currentTax->status !== 'paid' && ((float) $currentTax->amount_paid > 0 || $currentTax->isPartWaived()))
                                             {{ trans('mining-manager::taxes.left_of_billed', ['owed' => number_format($currentTax->amount_owed, 2), 'period' => $currentTax->formatted_period]) }}
                                         @else
                                             ISK {{ trans('mining-manager::taxes.for') }}
                                             {{ $currentTax ? $currentTax->formatted_period : ($currentPeriodLabel ?? now()->format('F Y')) }}
                                         @endif
                                     </small>
+                                    @if($currentTax && $currentTax->isPartWaived())
+                                        <small class="d-block">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $currentTax->getPartWaivedShare(), 'amount' => number_format($currentTax->getPartWaived(), 2)]) }}</small>
+                                    @endif
                                 </div>
                             </div>
                         </div>
@@ -292,8 +295,11 @@
                                                 <td>{{ $unpaidTax->formatted_period }}</td>
                                                 <td class="text-right">
                                                     {{ number_format($unpaidTax->getRemainingBalance(), 2) }} ISK
-                                                    @if((float) $unpaidTax->amount_paid > 0)
+                                                    @if((float) $unpaidTax->amount_paid > 0 || $unpaidTax->isPartWaived())
                                                         <br><small class="text-muted">of {{ number_format($unpaidTax->amount_owed, 2) }}</small>
+                                                    @endif
+                                                    @if($unpaidTax->isPartWaived())
+                                                        <br><small class="text-muted">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $unpaidTax->getPartWaivedShare(), 'amount' => number_format($unpaidTax->getPartWaived(), 2)]) }}</small>
                                                     @endif
                                                 </td>
                                                 <td>
@@ -582,13 +588,16 @@
                                     </td>
                                     <td class="text-right">
                                         {{ number_format($tax->amount_paid, 2) }} ISK
-                                        @if($tax->amount_paid > 0 && $tax->amount_paid < $tax->amount_owed)
-                                            @php $paidShare = ($tax->amount_paid / $tax->amount_owed) * 100; @endphp
+                                        @if($tax->amount_paid > 0 && (float) $tax->amount_paid < $tax->getAmountDue())
+                                            {{-- Of what is due, so a part waived does not read as unpaid. --}}
+                                            @php $paidShare = $tax->getPaymentPercentage(); @endphp
                                             {{-- A token payment rounds to 0.0%, which reads as nothing paid. --}}
                                             <br><small class="text-warning">({{ $paidShare < 0.1 ? '<0.1' : number_format($paidShare, 1) }}%)</small>
                                         @endif
                                         @if($tax->isWrittenOff())
                                             <br><small class="text-muted">{{ trans('mining-manager::taxes.amount_waived', ['amount' => number_format($tax->getWrittenOffAmount(), 2)]) }}</small>
+                                        @elseif($tax->isPartWaived())
+                                            <br><small class="text-muted">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $tax->getPartWaivedShare(), 'amount' => number_format($tax->getPartWaived(), 2)]) }}</small>
                                         @endif
                                     </td>
                                     @php $leftToPay = in_array($tax->status, \MiningManager\Models\MiningTax::OUTSTANDING_STATUSES) ? $tax->getRemainingBalance() : 0; @endphp
