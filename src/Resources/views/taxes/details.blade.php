@@ -694,13 +694,15 @@ $(document).ready(function() {
                 ? waiveFill(waiveText.part, { share: share, waived: waiveIsk(waived), due: waiveIsk(due) })
                 : waiveFill(waiveText.none, { waived: waiveIsk(parseFloat($modal.data('part-waived')) || 0), due: waiveIsk(due) });
 
-            if (left >= 1) {
-                text += ' ' + waiveFill(waiveText.left, { left: waiveIsk(left) });
-            } else {
+            if (left < 1) {
                 text += ' ' + waiveText.covered;
                 if (-left >= 1) {
                     text += ' ' + waiveFill(waiveText.extra, { extra: waiveIsk(-left) });
                 }
+            } else if (paid > 0) {
+                // With nothing paid yet, what is left is what the member owes,
+                // which the sentence before has just said.
+                text += ' ' + waiveFill(waiveText.left, { left: waiveIsk(left) });
             }
         }
 
