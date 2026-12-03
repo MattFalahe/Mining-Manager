@@ -35,9 +35,9 @@ final class PluginStatus
 
     /**
      * Features that need another plugin. A group is met by any one plugin in
-     * it. The simulator asks Structure Manager for fuel through a capability
-     * only newer releases register, so it goes by that rather than by
-     * Structure Manager being installed. Warlof's older Discord connector also
+     * it. The simulator and the moon export ask Structure Manager for fuel
+     * through a capability only newer releases register, so they go by that
+     * rather than by Structure Manager being installed. Warlof's older Discord connector also
      * feeds the role picker, so it counts without being listed.
      */
     public const FEATURES = [
@@ -49,6 +49,10 @@ final class PluginStatus
             ['role' => self::OPTIONAL, 'any' => ['structure-manager']],
         ],
         'simulator-fuel' => [
+            ['role' => self::CRUCIAL, 'any' => ['manager-core']],
+            ['role' => self::OPTIONAL, 'any' => ['structure-manager-fuel']],
+        ],
+        'export-fuel' => [
             ['role' => self::CRUCIAL, 'any' => ['manager-core']],
             ['role' => self::OPTIONAL, 'any' => ['structure-manager-fuel']],
         ],

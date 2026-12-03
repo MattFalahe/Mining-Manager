@@ -512,7 +512,8 @@ class DiagnosticController extends Controller
 
         // Moons with extractions but no scan in SeAT. Their chunks are valued
         // from the game's notices, but only once the first notice is in, and
-        // the simulator, Find Moons and the quality ratings need the scan.
+        // the simulator, Find Moons, the quality ratings and the moon export
+        // need the scan.
         try {
             $unscanned = DB::table('moon_extractions as e')
                 ->leftJoin('universe_moon_contents as c', 'c.moon_id', '=', 'e.moon_id')
@@ -534,7 +535,7 @@ class DiagnosticController extends Controller
                 'message' => $unscanned
                     ? count($unscanned) . ' moon(s) with extractions have no scan in SeAT: ' . implode(', ', $listed)
                         . (count($unscanned) > 10 ? ' and ' . (count($unscanned) - 10) . ' more' : '')
-                        . ". Their chunks are valued from the game's notices once the first one is in, but the simulator, Find Moons and the quality ratings need the scan. Add the moon's probe scan to SeAT. Moon Scan Missing, in the webhooks' Plugin Health group, says when another one turns up."
+                        . ". Their chunks are valued from the game's notices once the first one is in, but the simulator, Find Moons, the quality ratings and the moon export need the scan. Add the moon's probe scan to SeAT. Moon Scan Missing, in the webhooks' Plugin Health group, says when another one turns up."
                     : 'Every moon with an extraction has a scan in SeAT.',
             ];
         } catch (\Throwable $e) {
@@ -585,7 +586,7 @@ class DiagnosticController extends Controller
                         ? 'No Athanor or Tatara on file for the Moon Owner Corporation.'
                         : "{$seen} of " . count($ids) . " refineries' fittings visible to SeAT, {$rigged} with a moon rig."
                             . ($blind > 0
-                                ? " For the other {$blind}, SeAT cannot see the assets (a Director token with the corporation assets scope is needed): their mining windows still come from each chunk's own timer, but an Athanor's yield rig is not known."
+                                ? " For the other {$blind}, SeAT cannot see the assets (a Director token with the corporation assets scope is needed): their mining windows still come from each chunk's own timer, but an Athanor's yield rig is not known, and the moon export assumes a Tech I one."
                                 : ''),
                 ];
 
@@ -601,6 +602,53 @@ class DiagnosticController extends Controller
                     'label'   => 'Moon rigs on the Moon Owner Corporation\'s refineries',
                     'status'  => 'warn',
                     'message' => 'Could not read the moon rigs: ' . $e->getMessage(),
+                ];
+            }
+
+            // What Export our moons can place and value. A Metenox, and a
+            // refinery that has never pulled, is placed on its moon from its
+            // own row in the corporation assets, so one SeAT cannot see there
+            // comes out with no moon at all.
+            try {
+                $export = app(\MiningManager\Services\Moon\MoonExport::class)->build(true);
+                $rows = collect($export['rows']);
+                $nameOf = fn ($row) => $row['structure'] . ($row['moon_name'] ? " ({$row['moon_name']})" : '');
+                $unplaced = $rows->whereNull('moon_id');
+                $unscanned = $rows->whereNotNull('moon_id')->where('scanned', false);
+                $list = function ($found) use ($nameOf) {
+                    $names = $found->map($nameOf)->values();
+
+                    return $names->take(10)->implode(', ') . ($names->count() > 10 ? ' and ' . ($names->count() - 10) . ' more' : '');
+                };
+                $fuel = match ($export['fuel']['status'] ?? null) {
+                    'priced' => 'Metenox fuel is priced by Structure Manager.',
+                    'disabled' => 'Metenox fuel and profit are left empty: Economics is switched off in Structure Manager.',
+                    'unpriced' => 'Metenox fuel and profit are left empty: Structure Manager has no price for the fuel yet.',
+                    default => 'Metenox fuel and profit are left empty: they need Manager Core and Structure Manager 2.0.5 or newer.',
+                };
+
+                $checks[] = [
+                    'label'   => 'Moon export: structures placed on their moons',
+                    'status'  => $unplaced->isNotEmpty() ? 'warn' : 'ok',
+                    'message' => $rows->isEmpty()
+                        ? 'No refinery with a moon drill and no Metenox drill on file for the Moon Owner Corporation, so the export has nothing to list.'
+                        : $rows->where('kind', 'refinery')->count() . ' refineries and ' . $rows->where('kind', 'metenox')->count()
+                            . ' Metenox drills, ' . ($rows->count() - $unplaced->count()) . ' placed on a moon and '
+                            . $rows->where('scanned', true)->count() . ' of those scanned.'
+                            . ($unplaced->isNotEmpty()
+                                ? ' No moon found for: ' . $list($unplaced) . '. SeAT\'s copy of the corporation assets does not place them (that needs a Director token with the corporation assets scope), or none is within '
+                                    . number_format(\MiningManager\Services\Moon\MoonExport::MOON_MATCH_METRES / 1000) . ' km of a moon; the export lists them as Moon not known.'
+                                : '')
+                            . ($unscanned->isNotEmpty()
+                                ? ' Not scanned, so listed with no composition or values: ' . $list($unscanned) . '.'
+                                : '')
+                            . ($rows->where('kind', 'metenox')->isNotEmpty() ? ' ' . $fuel : ''),
+                ];
+            } catch (\Throwable $e) {
+                $checks[] = [
+                    'label'   => 'Moon export: structures placed on their moons',
+                    'status'  => 'warn',
+                    'message' => 'Could not work out the moon export: ' . $e->getMessage(),
                 ];
             }
         }

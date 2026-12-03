@@ -34,6 +34,12 @@
             'text' => 'The simulator takes fuel off both sides at Structure Manager\'s Fuel Economics prices: 5 fuel blocks an hour for a Moon Drill, 5 blocks and 200 Magmatic Gas for a Metenox. With Structure Manager\'s Economics switched off, both are shown before fuel.',
             'until' => 'Until then, both sides are shown before fuel.',
         ],
+        'export-fuel' => [
+            'icon' => 'fa-file-export',
+            'title' => 'Metenox fuel in the moon export',
+            'text' => 'The moon export lists each Metenox drill\'s fuel over 30 and 56 days at Structure Manager\'s Fuel Economics prices, 5 fuel blocks and 200 Magmatic Gas an hour, and its profit after fuel.',
+            'until' => 'Until then, the Metenox fuel and profit columns are left empty.',
+        ],
         'role-names' => [
             'icon' => 'fa-user-tag',
             'title' => 'Roles picked by name',

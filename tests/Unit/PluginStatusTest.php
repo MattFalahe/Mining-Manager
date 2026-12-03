@@ -75,6 +75,21 @@ class PluginStatusTest extends TestCase
         $this->assertSame('Manager Core and Structure Manager 2.0.5 or newer', $status['features']['simulator-fuel']['using']);
     }
 
+    public function test_the_moon_export_fuel_needs_what_the_simulator_fuel_needs(): void
+    {
+        $cases = [
+            self::NONE,
+            ['manager-core' => true] + self::NONE,
+            ['manager-core' => true, 'structure-manager' => true] + self::NONE,
+            ['manager-core' => true, 'structure-manager' => true, 'structure-manager-fuel' => true] + self::NONE,
+        ];
+
+        foreach ($cases as $i => $installed) {
+            $features = PluginStatus::resolve($installed)['features'];
+            $this->assertSame($features['simulator-fuel'], $features['export-fuel'], "case $i");
+        }
+    }
+
     public function test_structure_manager_without_manager_core_says_what_it_needs(): void
     {
         $status = PluginStatus::resolve(['structure-manager' => true] + self::NONE);

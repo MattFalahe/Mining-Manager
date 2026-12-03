@@ -578,6 +578,13 @@ Route::group([
             'middleware' => 'can:mining-manager.member',
         ]);
 
+        // Director, Admin or Moon Manager. The OR cannot be one can:
+        // middleware, so MoonExportController checks it.
+        Route::get('/export', [
+            'as' => 'mining-manager.moon.export',
+            'uses' => 'MoonExportController@export',
+        ]);
+
         Route::get('/active', [
             'as' => 'mining-manager.moon.active',
             'uses' => 'MoonController@active',

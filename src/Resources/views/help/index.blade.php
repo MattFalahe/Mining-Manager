@@ -1246,6 +1246,13 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                             struck through on the calendar, and Next Extraction Planned says so once with the
                             refinery's next planned pull. See the Moon Planner in this Help.
                         </li>
+                        <li>
+                            <strong>Export our moons.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            The Moon Compositions tab exports every moon the corporation holds to Excel, PDF or CSV,
+                            with its structure, composition and the refined value of a 30 and a 56 day extraction,
+                            without a yield rig and with one. Metenox drills can be added with their fuel and profit
+                            after fuel. Directors, admins and moon managers. See Moon Mining in this Help.
+                        </li>
                     </ul>
                     <h5>Prices</h5>
                     <ul>
@@ -3195,6 +3202,43 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
 
                     <h4>{{ trans('mining-manager::help.moon_compositions') }}</h4>
                     <p>{{ trans('mining-manager::help.moon_compositions_desc') }}</p>
+
+                    <h4 id="moon-export"><i class="fas fa-file-export"></i> Export our moons
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                    </h4>
+                    <p>
+                        <strong>Export our moons</strong>, on the Moon Compositions tab, gives every moon the Moon
+                        Owner Corporation holds as an Excel file, a PDF or a CSV: region, system, planet, moon, the
+                        full moon name, the structure on it, what the moon is made of, and the refined value of one
+                        30 day and one 56 day extraction. Directors, admins and moon managers can export, and Allow
+                        Data Export under Settings, Features switches it off with every other export.
+                    </p>
+                    <ul>
+                        <li>
+                            <strong>Rigs.</strong> Each refinery is valued twice, without a yield rig and with one,
+                            and the file says whether one is fitted. The with-rig value uses the rig seen fitted
+                            (Moon Drilling Efficiency on an Athanor, Proficiency on a Tatara). Where none is seen, or
+                            SeAT can't see the refinery's rig slots, it assumes a Tech I rig, +2%, so the two values
+                            show what fitting one would add. SeAT sees the rig slots through a Director token with
+                            the corporation assets scope; without one, a Tatara's last chunk still tells.
+                        </li>
+                        <li>
+                            <strong>Metenox drills.</strong> Tick Include Metenox drills to add them. A Metenox keeps
+                            only the moon materials, reprocessed at 40%, and fits no rig, so it gets its bay value,
+                            the fuel over the same 30 and 56 days and its profit after fuel. Fuel comes from
+                            Structure Manager through Manager Core; without both, or with Structure Manager's
+                            Economics switched off, the fuel and profit columns stay empty.
+                        </li>
+                        <li>
+                            <strong>Moons nobody scanned</strong> are listed with the composition and values left
+                            empty until the moon's survey scan is in SeAT.
+                        </li>
+                        <li>
+                            A value is the whole chunk at today's prices. Members rarely mine a chunk out, so what the
+                            corporation actually earns is usually less; the Extraction Simulator works that out moon
+                            by moon.
+                        </li>
+                    </ul>
 
                     <h4><i class="fas fa-coins"></i> What a chunk is worth</h4>
                     <p>

@@ -12,7 +12,7 @@
             'icon' => 'fa-building',
             'url' => 'https://github.com/MattFalahe/Structure-Manager',
             'text' => 'Tracks your Upwell structures: fuel, reinforcement timers, attacks and losses.',
-            'here' => 'Extraction At Risk and Extraction Lost alerts for a refinery with a pull under way, and from Structure Manager 2.0.5 the fuel in the Extraction Simulator. Both reach it through Manager Core.',
+            'here' => 'Extraction At Risk and Extraction Lost alerts for a refinery with a pull under way, and from Structure Manager 2.0.5 the fuel in the Extraction Simulator and the Metenox fuel in the moon export. All of it reaches it through Manager Core.',
         ],
         'seat-broadcast' => [
             'icon' => 'fa-bullhorn',

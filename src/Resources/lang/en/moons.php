@@ -459,4 +459,16 @@ return [
     'income_material' => 'Material',
     'income_quantity' => 'Quantity',
     'income_value' => 'Value',
+
+    // Moon export
+    'export_title' => 'Export our moons',
+    'export_desc' => 'Every moon the Moon Owner Corporation holds, with its structure, composition and the refined value of a 30 and a 56 day extraction, without a yield rig and with one. Metenox drills add fuel and profit after fuel.',
+    'export_include_metenox' => 'Include Metenox drills',
+    'export_xlsx' => 'Excel',
+    'export_pdf' => 'PDF',
+    'export_csv' => 'CSV',
+    'export_no_access' => 'Exporting the moons needs the Director, Admin or Moon Manager permission.',
+    'export_no_owner' => 'Set the Moon Owner Corporation under Settings, General first. The export lists that corporation\'s moons.',
+    'export_no_moons' => 'SeAT lists no refinery with a moon drill for the Moon Owner Corporation, and no Metenox drill either if you asked for them.',
+    'export_failed' => 'The export could not be made. The log has the reason.',
 ];

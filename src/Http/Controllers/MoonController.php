@@ -606,7 +606,10 @@ class MoonController extends Controller
             $data['average_value'] = $count > 0 ? $totalValue / $count : 0;
         }
 
-        return view('mining-manager::moon.compositions', compact('moonData'));
+        return view('mining-manager::moon.compositions', [
+            'moonData' => $moonData,
+            'canExportMoons' => MoonExportController::allowed() && $this->dataExportIsAllowed(),
+        ]);
     }
 
     /**
