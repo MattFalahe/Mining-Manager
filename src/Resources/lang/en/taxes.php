@@ -184,7 +184,7 @@ return [
     'partial_overdue_help' => 'Part paid, and past its due date. The status stays Partial because that records how much is covered; this flag records how late it is.',
     'all_paid_up' => 'All Paid Up!',
     'all_unpaid_members' => 'All Unpaid Members',
-    'items_selected' => ':count items selected',
+    'items_selected' => 'items selected',
 
     // Messages
     'change_in_settings' => 'You can change this in settings',

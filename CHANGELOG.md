@@ -79,6 +79,7 @@ All notable changes to Mining Manager will be documented in this file.
 
 - Fixed: **eight dialogs could open behind the page's dimmed backdrop.** Investigate and Resolve on Theft Detection (the list and an incident's page), New Schedule on Scheduled Reports, Send to Discord on a report, Generate Code on Payment Codes and the webhook dialog on Settings stayed inside the page, where AdminLTE's layout can leave them under the backdrop and out of reach. They open on top of the page now.
 - Fixed: **Help's search only looked in the section that was open.** A match in any other section stayed hidden. It searches every section now, and choosing a section from the menu clears the search.
+- Fixed: **Tax Overview's selection bar read "2 :count items selected".** Its text had a slot for the number that was never filled in, next to the count already shown. It reads "2 items selected" now.
 - **Plugins & Ecosystem in Help.** A new Help page lists the plugins Mining Manager works with, Manager Core as crucial and Structure Manager, SeAT Broadcast and SeAT Connector as optional, and says whether this server has each one. Under Key Features, each feature that needs another plugin has a box of its own: red while a crucial plugin is missing, yellow while only an optional one is.
 
 ### REST API
