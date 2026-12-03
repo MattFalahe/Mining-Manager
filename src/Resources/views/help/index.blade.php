@@ -1253,6 +1253,11 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                             without a yield rig and with one. Metenox drills can be added with their fuel and profit
                             after fuel. Directors, admins and moon managers. See Moon Mining in this Help.
                         </li>
+                        <li>
+                            <strong>The simulator starts at the whole chunk.</strong> Its mined-share slider started
+                            at the moon's average share mined, so a moon nobody had mined well came out worse than
+                            it is. It starts at 100% now, with that average shown under it.
+                        </li>
                     </ul>
                     <h5>Prices</h5>
                     <ul>
@@ -3508,10 +3513,10 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         Tax exemptions and minimum tax amounts depend on who mines, so they are left out.
                     </p>
                     <p>
-                        Only part of a chunk is ever mined, so a slider sets the share. It starts at the average of
-                        the moon's last six archived chunks, or the corporation's last twenty when the moon has
-                        none, or the whole chunk with no history to go on, and the card names the share at which
-                        the refinery comes out ahead. Fuel comes from Structure Manager through Manager Core, at
+                        Only part of a chunk is ever mined, so a slider sets the share. It starts at the whole
+                        chunk, and beside it the card gives the average share mined of the moon's last six archived
+                        chunks, or the corporation's last twenty when the moon has none, to move it to. The card
+                        names the share at which the refinery comes out ahead. Fuel comes from Structure Manager through Manager Core, at
                         its Fuel Economics prices: the Moon Drill burns 5 fuel blocks an hour, the Metenox 5 blocks
                         and 200 Magmatic Gas. Without them, or with Structure Manager's Economics switched off, both
                         sides are shown before fuel. Moon Managers and Moon Finders do not see the card.

@@ -1345,7 +1345,8 @@ function displayResults(data) {
 // work the figures out again without another request.
 let incomeData = null;
 // The moon the slider was last set for. Re-running the same moon, say with
-// other rigs, keeps the share chosen; a new moon starts from its history.
+// other rigs, keeps the share chosen; a new moon starts at the whole chunk,
+// with its history shown beside the slider rather than taken as given.
 let incomeShareMoon = null;
 
 /**
@@ -1364,15 +1365,16 @@ function renderIncome(data) {
     const minedShare = income.mined_share || { share: 1, source: 'none', chunks: 0 };
 
     if (incomeShareMoon !== data.moon_id) {
-        $('#incomeShare').val(Math.round((minedShare.share || 0) * 100));
+        $('#incomeShare').val(100);
         incomeShareMoon = data.moon_id;
     }
 
+    const historyShare = Math.round((minedShare.share || 0) * 100);
     $('#incomeTitle').text(MOON_LANG.income_title.replace(':days', income.days));
     $('#incomeIntro').text(income.tax_basis === 'refined' ? MOON_LANG.income_intro_refined : MOON_LANG.income_intro_ore);
     $('#incomeShareSource').text(
-        minedShare.source === 'moon' ? MOON_LANG.income_share_moon.replace(':count', minedShare.chunks)
-            : minedShare.source === 'corporation' ? MOON_LANG.income_share_corporation.replace(':count', minedShare.chunks)
+        minedShare.source === 'moon' ? MOON_LANG.income_share_moon.replace(':count', minedShare.chunks).replace(':share', historyShare)
+            : minedShare.source === 'corporation' ? MOON_LANG.income_share_corporation.replace(':count', minedShare.chunks).replace(':share', historyShare)
             : MOON_LANG.income_share_none
     );
     $('#incomeRefineryTitle').text(MOON_LANG.income_refinery.replace(':hull', income.refinery.hull === 35836 ? 'Tatara' : 'Athanor'));
