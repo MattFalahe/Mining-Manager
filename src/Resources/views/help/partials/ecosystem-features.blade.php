@@ -19,7 +19,7 @@
         'mining-events' => [
             'icon' => 'fa-broadcast-tower',
             'title' => 'Mining news for other plugins',
-            'text' => 'Mining Manager tells the other plugins when a chunk is ready, goes unstable or expires, when a bill is raised, paid, reopened, overdue or written off, and when theft is found. HR Manager and SeAT Broadcast listen, and a plugin can ask about a member\'s tax and recent mining.',
+            'text' => 'Mining Manager tells the other plugins when a chunk is ready, goes unstable or expires, when a bill is raised, paid, reopened, overdue or written off, and when theft is found. HR Manager and SeAT Broadcast listen. A plugin can also ask about a member\'s tax and recent mining, a player\'s mining at the corporation\'s moons, who mined at each refinery, and where each refinery\'s chunk is.',
             'until' => 'Until then, nothing is sent. Mining Manager\'s own Discord alerts work without it.',
         ],
         'structure-alerts' => [

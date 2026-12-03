@@ -3443,6 +3443,16 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li><code>mining.theft_resolved</code>: a theft incident closed: resolved, called a false alarm, or taken off the list once nothing was overdue.</li>
                     </ul>
                     <p><code>mining.tax_written_off</code> and <code>mining.theft_resolved</code> need a Manager Core newer than 1.0.3. An older one does not know them, so they are not sent, and nothing is logged. <code>mining.tax_reopened</code> waits the same way for a Manager Core that knows it.</p>
+
+                    <h4 class="mt-4">Questions other plugins can ask</h4>
+                    <p>Other plugins can also ask Mining Manager through Manager Core's bridge. Each answer is worked out from Mining Manager's own tables when asked, and nothing is stored or sent for it. Mining at a moon means mining at one of the corporation's refineries.</p>
+                    <ul>
+                        <li><code>mining.getCharacterTaxStatus</code>: a character's latest bill, or the bill for a month.</li>
+                        <li><code>mining.getCharacterRecentMining</code>: a character's mining over the last days asked for.</li>
+                        <li><code>mining.getCharacterMoonMining</code>: a player's mining at the corporation's moons, for all the characters passed: moons and refineries mined at, chunks mined, mining days, ISK and the last day. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
+                        <li><code>mining.getRefineryMiners</code>: for each refinery passed, how many characters and players mined there, a main and their alts counted once. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
+                        <li><code>mining.getRefineryChunkState</code>: for each refinery passed, where its chunk is (none, drilling, ready or unstable), with its arrival, fracture and end times and the share mined so far, counted the way the archive records a chunk's completion. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
+                    </ul>
                 </div>
 
                 {{-- Moon Classification --}}

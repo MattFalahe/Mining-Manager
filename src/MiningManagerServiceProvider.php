@@ -443,8 +443,9 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
 
     /**
      * Read-only questions other plugins can ask Mining Manager about a
-     * character's mining and tax, answered as small arrays with stable field
-     * names so the tables behind them can change.
+     * character's mining and tax, a player's moon mining, and each refinery's
+     * miners and chunk, answered as small arrays with stable field names so
+     * the tables behind them can change.
      *
      * They read only Mining Manager's own tables, so Manager Core is all they
      * need.
@@ -524,6 +525,43 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
                             'days_back'    => (int) $daysBack,
                             'error'        => 'unavailable',
                         ];
+                    }
+                }
+            );
+
+            // Moon mining for one player: pass every character of theirs.
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getCharacterMoonMining',
+                function ($characterIds, int $daysBack = 30): array {
+                    try {
+                        return \MiningManager\Integrations\MoonQueries::characterMoonMining($characterIds, $daysBack);
+                    } catch (\Throwable $e) {
+                        return ['days_back' => $daysBack, 'error' => 'unavailable'];
+                    }
+                }
+            );
+
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getRefineryMiners',
+                function ($structureIds, int $daysBack = 30): array {
+                    try {
+                        return \MiningManager\Integrations\MoonQueries::refineryMiners($structureIds, $daysBack);
+                    } catch (\Throwable $e) {
+                        return ['days_back' => $daysBack, 'error' => 'unavailable'];
+                    }
+                }
+            );
+
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getRefineryChunkState',
+                function ($structureIds): array {
+                    try {
+                        return \MiningManager\Integrations\MoonQueries::refineryChunkState($structureIds);
+                    } catch (\Throwable $e) {
+                        return ['error' => 'unavailable'];
                     }
                 }
             );

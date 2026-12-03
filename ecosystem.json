@@ -14,7 +14,8 @@
     ],
     "capabilities": {
         "provides": [
-            "mining.getCharacterRecentMining", "mining.getCharacterTaxStatus",
+            "mining.getCharacterMoonMining", "mining.getCharacterRecentMining", "mining.getCharacterTaxStatus",
+            "mining.getRefineryChunkState", "mining.getRefineryMiners",
             "pricing.market_refreshed_handler", "pricing.preference_changed_handler"
         ],
         "calls": [
