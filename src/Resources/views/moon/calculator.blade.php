@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.moon_extractions'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     .moon-simulator-page .finder-section { margin-bottom: 12px; }
     .moon-simulator-page .finder-section-title {
@@ -800,9 +800,9 @@
                 </div>
             </div>
 
-            {{-- QUICK STATS --}}
+            {{-- QUICK STATS, two to a row: the results column is too narrow for four on a laptop --}}
             <div class="row" id="quickStatsRow" style="display: none;">
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-success">
                         <span class="info-box-icon"><i class="fas fa-gem"></i></span>
                         <div class="info-box-content">
@@ -811,7 +811,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-info">
                         <span class="info-box-icon"><i class="fas fa-cubes"></i></span>
                         <div class="info-box-content">
@@ -820,7 +820,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-purple">
                         <span class="info-box-icon"><i class="fas fa-layer-group"></i></span>
                         <div class="info-box-content">
@@ -829,7 +829,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-warning">
                         <span class="info-box-icon"><i class="fas fa-star"></i></span>
                         <div class="info-box-content">

@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.mining_events') . ' - ' . $event->name)
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 @endpush
 
 @section('full')
