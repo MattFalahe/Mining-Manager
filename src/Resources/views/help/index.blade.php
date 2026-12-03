@@ -3435,7 +3435,7 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li><code>mining.tax_overdue</code>: a bill went past its due date with money still owed. <code>part_paid</code> says whether some of it was paid. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
                         <li><code>mining.tax_written_off</code>: a director let a bill off, waived or exempted. Nothing is left to pay on it.</li>
                         <li><code>mining.tax_reopened</code>: a bill that was paid or let off is open again, with the status it had. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
-                        <li><code>mining.invoice_sent</code>: an invoice for a bill went out.</li>
+                        <li><code>mining.invoice_sent</code>: an invoice for a bill was raised. It goes out for every invoice, so <code>sent_at</code> says whether a webhook took it: when one did, or empty when none did. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
                         <li><code>mining.event_created</code>, <code>mining.event_started</code> and <code>mining.event_completed</code>: an event was announced, started or completed. One set up without notifications is not announced here either.</li>
                         <li><code>mining.report_generated</code>: a report was made.</li>
                         <li><code>mining.jackpot_detected</code>: jackpot ore turned up in a chunk's mining, found by the import or bearing out a member's report.</li>

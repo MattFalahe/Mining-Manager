@@ -119,13 +119,16 @@ class ManagerCoreEvents
     }
 
     /**
-     * An invoice for a bill was made and sent to its owner.
+     * An invoice for a bill was raised. The topic is named for sending but
+     * goes out for every invoice, whether a webhook took it or not, so
+     * sent_at says which: when one did, or null when none did.
      */
     public static function invoiceSent(TaxInvoice $invoice, MiningTax $tax): void
     {
         self::publish('mining.invoice_sent', self::bill($tax) + [
             'invoice_id' => $invoice->id,
             'invoice_amount' => round((float) $invoice->amount, 2),
+            'sent_at' => $invoice->sent_at?->toIso8601String(),
         ]);
     }
 
