@@ -3666,19 +3666,14 @@ class DiagnosticController extends Controller
                 ], 404);
             }
 
-            // Identify category
+            // Classified by the same two calls the ledger and the tax run use,
+            // so an ore missing from the registry's list comes out as ore here
+            // too, and abyssal and Triglavian ore get their own rates.
             $isMoonOre = TypeIdRegistry::isMoonOre($typeId);
-            $isIce = TypeIdRegistry::isIce($typeId);
-            $isGas = TypeIdRegistry::isGas($typeId);
-            $isRegularOre = TypeIdRegistry::isRegularOre($typeId);
             $rarity = $isMoonOre ? TypeIdRegistry::getMoonOreRarity($typeId) : null;
             $isJackpot = $isMoonOre ? in_array($typeId, TypeIdRegistry::getAllJackpotOres()) : false;
-
-            $category = 'unknown';
-            if ($isMoonOre) $category = 'moon_ore';
-            elseif ($isIce) $category = 'ice';
-            elseif ($isGas) $category = 'gas';
-            elseif ($isRegularOre) $category = 'ore';
+            $category = $isMoonOre ? 'moon_ore' : OreClassifier::category($typeId);
+            $taxCategory = OreClassifier::taxCategory($typeId);
 
             // Load settings
             $pricingSettings = $this->settingsService->getPricingSettings();
@@ -3767,7 +3762,7 @@ class DiagnosticController extends Controller
 
             // Step 5: what each tax profile charges on it. The figure up top is
             // the Moon Owner's, which taxes its members at its refineries.
-            $rateKey = $isMoonOre && $rarity ? "moon_ore.{$rarity}" : ($isIce ? 'ice' : ($isGas ? 'gas' : ($isRegularOre ? 'ore' : null)));
+            $rateKey = $isMoonOre ? ($rarity ? "moon_ore.{$rarity}" : null) : $taxCategory;
             $moonOwner = (int) $this->settingsService->getSettingForCorporation('general.moon_owner_corporation_id', null) ?: null;
             $profiles = $this->settingsService->taxProfiles();
             $configured = count($profiles) > 1;
