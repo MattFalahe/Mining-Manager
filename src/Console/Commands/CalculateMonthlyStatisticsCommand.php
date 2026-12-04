@@ -7,6 +7,7 @@ use MiningManager\Models\MiningLedger;
 use MiningManager\Models\MiningLedgerDailySummary;
 use MiningManager\Models\MiningTax;
 use MiningManager\Models\MonthlyStatistic;
+use MiningManager\Services\Ledger\LedgerSummaryService;
 use MiningManager\Http\Controllers\DashboardController;
 use Seat\Web\Models\User;
 use Carbon\Carbon;
@@ -333,8 +334,8 @@ class CalculateMonthlyStatisticsCommand extends Command
         $totals = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->whereBetween('date', [$monthStart, $monthEnd])
             ->selectRaw('
-                SUM(total_quantity) as total_quantity,
-                SUM(total_value) as total_value,
+                SUM(total_quantity + left_out_quantity) as total_quantity,
+                SUM(total_value + left_out_value) as total_value,
                 SUM(moon_ore_value) as moon_ore_value,
                 SUM(regular_ore_value) as regular_ore_value,
                 SUM(ice_value) as ice_value,
@@ -360,18 +361,22 @@ class CalculateMonthlyStatisticsCommand extends Command
         // Daily chart data from daily summaries — one row per day already
         $dailyData = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->whereBetween('date', [$monthStart, $monthEnd])
-            ->selectRaw('date as day, SUM(total_value) as value')
+            ->selectRaw('date as day, SUM(total_value + left_out_value) as value')
             ->groupBy('day')
             ->orderBy('day')
             ->get()
             ->pluck('value', 'day')
             ->toArray();
 
+        // What the summaries leave out of their tax figures is still mining
+        // done, so it counts here as it does in the totals above.
+        $leftOut = app(LedgerSummaryService::class)->leftOutTotals($characterIds, $monthStart, $monthEnd)[''];
+
         $totalValue = $totals->total_value ?? 0;
-        $moonOreValue = $totals->moon_ore_value ?? 0;
-        $iceValue = $totals->ice_value ?? 0;
-        $gasValue = $totals->gas_value ?? 0;
-        $regularOreValue = $totals->regular_ore_value ?? 0;
+        $moonOreValue = ($totals->moon_ore_value ?? 0) + $leftOut['moon'];
+        $iceValue = ($totals->ice_value ?? 0) + $leftOut['ice'];
+        $gasValue = ($totals->gas_value ?? 0) + $leftOut['gas'];
+        $regularOreValue = ($totals->regular_ore_value ?? 0) + $leftOut['regular'];
 
         // Ore type chart data
         $oreTypeData = [

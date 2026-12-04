@@ -168,6 +168,7 @@ final class SettingsRegistry
         'tax.part_payment_epoch' => self::STATE,
         'tax.part_paid_overdue_checked_to' => self::STATE,
         'theft.counting_from' => self::STATE,
+        'ledger.left_out_counted_from' => self::STATE,
         'pricing.provider_status' => self::STATE,
         'payment.last_outstanding_digest_at' => self::STATE,
         'notifications.schedule_needs_filling_last_sent' => self::STATE,

@@ -27,6 +27,9 @@ use Carbon\Carbon;
  * @property float $abyssal_ore_value
  * @property float $triglavian_ore_value
  * @property array|null $ore_types
+ * @property float $left_out_quantity
+ * @property float $left_out_value
+ * @property array|null $left_out_ores
  * @property bool $is_finalized
  * @property Carbon $created_at
  * @property Carbon $updated_at
@@ -52,6 +55,9 @@ class MiningLedgerDailySummary extends Model
         'abyssal_ore_value',
         'triglavian_ore_value',
         'ore_types',
+        'left_out_quantity',
+        'left_out_value',
+        'left_out_ores',
         'is_finalized',
     ];
 
@@ -68,6 +74,9 @@ class MiningLedgerDailySummary extends Model
         'abyssal_ore_value' => 'decimal:2',
         'triglavian_ore_value' => 'decimal:2',
         'ore_types' => 'array',
+        'left_out_quantity' => 'decimal:2',
+        'left_out_value' => 'decimal:2',
+        'left_out_ores' => 'array',
         'is_finalized' => 'boolean',
     ];
 

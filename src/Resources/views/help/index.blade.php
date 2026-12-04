@@ -1234,6 +1234,12 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                             of all the characters in view together now. Reported by Kei Katsushika.
                         </li>
                         <li>
+                            <strong>Mining at other corporations' refineries.</strong> Top Miners, the dashboards
+                            and My Mining left it out, so a player could come out lower there than on the Mining
+                            Ledger. They count it from this update on, and earlier days stay as they were. Tax
+                            and bills don't change. Reported by Axel Odinson.
+                        </li>
+                        <li>
                             <strong>Cancelled pulls.</strong> A pull cancelled in game no longer shows on All
                             Extractions or in Moon Analytics as still on its way, and a pull replaced by a newer
                             one on the same refinery is marked cancelled even when nobody's notifications show

@@ -506,12 +506,13 @@ class DashboardController extends Controller
      */
     private function getMemberCurrentMonthStats($characterIds, $startDate, $endDate)
     {
-        // Try daily summaries first (authoritative for finalized data)
+        // Try daily summaries first (authoritative for finalized data). What
+        // was mined counts the mining the tax figures leave out; the tax doesn't.
         $stats = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->whereBetween('date', [$startDate, $endDate])
             ->selectRaw('
-                SUM(total_quantity) as total_quantity,
-                SUM(total_value) as total_value,
+                SUM(total_quantity + left_out_quantity) as total_quantity,
+                SUM(total_value + left_out_value) as total_value,
                 SUM(total_tax) as tax_isk,
                 COUNT(DISTINCT date) as mining_days
             ')
@@ -587,7 +588,7 @@ class DashboardController extends Controller
 
             $currentMonthSummary = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
                 ->whereBetween('date', [$currentMonthStart, $currentMonthEnd])
-                ->selectRaw('SUM(total_quantity) as total_quantity, SUM(total_value) as total_value')
+                ->selectRaw('SUM(total_quantity + left_out_quantity) as total_quantity, SUM(total_value + left_out_value) as total_value')
                 ->first();
 
             $currentMonthQuantity = $currentMonthSummary->total_quantity ?? 0;
@@ -611,8 +612,8 @@ class DashboardController extends Controller
         $summaryData = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->where('date', '>=', $startDate)
             ->selectRaw('
-                SUM(total_quantity) as total_quantity,
-                SUM(total_value) as total_value
+                SUM(total_quantity + left_out_quantity) as total_quantity,
+                SUM(total_value + left_out_value) as total_value
             ')
             ->first();
 
@@ -642,15 +643,15 @@ class DashboardController extends Controller
             ->whereBetween('date', [$startDate, $endDate]);
         $stats = (clone $summaries)
             ->selectRaw('
-                SUM(total_value) as all_ore_value,
-                SUM(total_quantity) as all_ore_quantity,
+                SUM(total_value + left_out_value) as all_ore_value,
+                SUM(total_quantity + left_out_quantity) as all_ore_quantity,
                 SUM(moon_ore_value) as moon_ore_value
             ')
             ->first();
 
         $allOreValue = $stats->all_ore_value ?? 0;
         $allOreQuantity = $stats->all_ore_quantity ?? 0;
-        $moonOreValue = $stats->moon_ore_value ?? 0;
+        $moonOreValue = ($stats->moon_ore_value ?? 0) + $this->leftOut($characterIds, $startDate, $endDate)['']['moon'];
 
         // Miners are counted as players, a main and their alts once, as the
         // Top Miners boards beside them count them.
@@ -777,15 +778,15 @@ class DashboardController extends Controller
             ->where('date', '>=', $startDate);
         $stats = (clone $summaries)
             ->selectRaw('
-                SUM(total_value) as all_ore_value,
-                SUM(total_quantity) as all_ore_quantity,
+                SUM(total_value + left_out_value) as all_ore_value,
+                SUM(total_quantity + left_out_quantity) as all_ore_quantity,
                 SUM(moon_ore_value) as moon_ore_value
             ')
             ->first();
         $activeMiners = Players::count((clone $summaries)->distinct()->pluck('character_id'));
 
         $allOreValue = $stats->all_ore_value ?? 0;
-        $moonOreValue = $stats->moon_ore_value ?? 0;
+        $moonOreValue = ($stats->moon_ore_value ?? 0) + $this->leftOut($characterIds, $startDate)['']['moon'];
 
         // Part payments included, as for the current month above.
         $endDate = Carbon::now();
@@ -803,6 +804,15 @@ class DashboardController extends Controller
             'tax_collected' => $taxCollected,
             'active_miners' => $activeMiners,
         ];
+    }
+
+    /**
+     * The mining the daily summaries leave out of their tax figures, which
+     * every figure here for what was mined adds back. Tax figures never do.
+     */
+    private function leftOut($characterIds, $from, $to = null, ?callable $keyOf = null): array
+    {
+        return app(LedgerSummaryService::class)->leftOutTotals(collect($characterIds)->all(), $from, $to, $keyOf);
     }
 
     /**
@@ -886,7 +896,7 @@ class DashboardController extends Controller
         // Try daily summaries first (authoritative for finalized months)
         $topCharacters = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->whereBetween('date', [$startDate, $endDate])
-            ->selectRaw("character_id, SUM(total_value) as total_value, SUM(total_quantity) as total_quantity")
+            ->selectRaw("character_id, SUM(total_value + left_out_value) as total_value, SUM(total_quantity + left_out_quantity) as total_quantity")
             ->groupBy('character_id')
             ->having('total_value', '>', 0)
             ->orderByDesc('total_value')
@@ -948,7 +958,7 @@ class DashboardController extends Controller
 
         $topCharacters = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->whereBetween('date', [$startDate, $endDate])
-            ->selectRaw("character_id, SUM(total_value) as total_value, SUM(total_quantity) as total_quantity")
+            ->selectRaw("character_id, SUM(total_value + left_out_value) as total_value, SUM(total_quantity + left_out_quantity) as total_quantity")
             ->groupBy('character_id')
             ->having('total_value', '>', 0)
             ->orderByDesc('total_value')
@@ -1137,7 +1147,7 @@ class DashboardController extends Controller
                 // Calculate live for current month or if no stored stats
                 $totalValue = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
                     ->whereBetween('date', [$month, $monthEnd])
-                    ->sum('total_value');
+                    ->sum(DB::raw('total_value + left_out_value'));
             }
 
             $months[] = $monthKey;
@@ -1166,6 +1176,7 @@ class DashboardController extends Controller
                 SUM(triglavian_ore_value) as triglavian
             ')
             ->first();
+        $leftOut = $this->leftOut($characterIds, $startDate)[''];
 
         // Six categories matching the chart `groupColors` map in
         // dashboard/member.blade.php and dashboard/combined-director.blade.php.
@@ -1173,12 +1184,12 @@ class DashboardController extends Controller
         // 000009 — before that they were silently rolled into regular_ore_value
         // and never showed as separate slices.
         $groups = [
-            'Moon Ore' => $breakdown->moon ?? 0,
-            'Regular Ore' => $breakdown->regular ?? 0,
-            'Ice' => $breakdown->ice ?? 0,
-            'Gas' => $breakdown->gas ?? 0,
-            'Abyssal' => $breakdown->abyssal ?? 0,
-            'Triglavian' => $breakdown->triglavian ?? 0,
+            'Moon Ore' => ($breakdown->moon ?? 0) + $leftOut['moon'],
+            'Regular Ore' => ($breakdown->regular ?? 0) + $leftOut['regular'],
+            'Ice' => ($breakdown->ice ?? 0) + $leftOut['ice'],
+            'Gas' => ($breakdown->gas ?? 0) + $leftOut['gas'],
+            'Abyssal' => ($breakdown->abyssal ?? 0) + $leftOut['abyssal'],
+            'Triglavian' => ($breakdown->triglavian ?? 0) + $leftOut['triglavian'],
         ];
 
         $labels = [];
@@ -1205,18 +1216,20 @@ class DashboardController extends Controller
         // Use pre-calculated daily summaries (ore_types JSON) instead of loading all raw records
         $summaries = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->where('date', '>=', $startDate)
-            ->whereNotNull('ore_types')
-            ->select('ore_types')
+            ->where(fn ($query) => $query->whereNotNull('ore_types')->orWhereNotNull('left_out_ores'))
+            ->select('ore_types', 'left_out_ores')
             ->get();
 
         // Aggregate per type_id from the ore_types JSON breakdown
         $byType = [];
 
         foreach ($summaries as $summary) {
-            $oreTypes = is_array($summary->ore_types) ? $summary->ore_types : json_decode($summary->ore_types, true);
-            if (!is_array($oreTypes)) continue;
+            $oreTypes = is_array($summary->ore_types) ? $summary->ore_types : json_decode((string) $summary->ore_types, true);
+            if (!is_array($oreTypes)) {
+                $oreTypes = [];
+            }
 
-            foreach ($oreTypes as $ore) {
+            foreach (array_merge($oreTypes, (array) $summary->left_out_ores) as $ore) {
                 $typeId = $ore['type_id'] ?? null;
                 if (!$typeId) continue;
 
@@ -1384,7 +1397,7 @@ class DashboardController extends Controller
                 // Calculate live for current month or if no stored stats
                 $value = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
                     ->whereBetween('date', [$month, $monthEnd])
-                    ->sum('total_value');
+                    ->sum(DB::raw('total_value + left_out_value'));
             }
 
             // Tax paid on the month's bills, part payments included, read from
@@ -1431,7 +1444,7 @@ class DashboardController extends Controller
         // Single query for all 12 months instead of 12 separate queries
         $monthlyData = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->where('date', '>=', Carbon::now()->subMonths(12)->startOfMonth())
-            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as month_key, SUM(total_value) as total_value")
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as month_key, SUM(total_value + left_out_value) as total_value")
             ->groupBy('month_key')
             ->get()
             ->keyBy('month_key');
@@ -1488,6 +1501,12 @@ class DashboardController extends Controller
             ->groupBy('month_key')
             ->get()
             ->keyBy('month_key');
+        $leftOut = $this->leftOut(
+            $characterIds,
+            Carbon::now()->subMonths(12)->startOfMonth(),
+            null,
+            fn ($day) => Carbon::parse($day->date)->format('Y-m')
+        );
 
         // Supplement current month with today's moon ore from ledger if no summary exists yet
         $today = now()->format('Y-m-d');
@@ -1512,7 +1531,7 @@ class DashboardController extends Controller
             $monthKey = $month->format('Y-m');
 
             $months[] = $monthKey;
-            $value = (float) ($monthlyData->get($monthKey)->total_value ?? 0);
+            $value = (float) ($monthlyData->get($monthKey)->total_value ?? 0) + ($leftOut[$monthKey]['moon'] ?? 0);
             if ($monthKey === $currentMonthKey) {
                 $value += $todaySupplement;
             }

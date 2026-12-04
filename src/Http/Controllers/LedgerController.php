@@ -251,8 +251,8 @@ class LedgerController extends Controller
             ->whereBetween('date', [$startDate, $endDate])
             ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
             ->selectRaw('
-                SUM(total_quantity) as total_quantity,
-                SUM(total_value) as total_value,
+                SUM(total_quantity + left_out_quantity) as total_quantity,
+                SUM(total_value + left_out_value) as total_value,
                 SUM(total_tax) as total_tax,
                 SUM(event_discount_total) as event_discount_total,
                 COUNT(DISTINCT date) as active_days
@@ -276,7 +276,7 @@ class LedgerController extends Controller
             ->whereBetween('date', [$startDate, $endDate])
             ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
             ->groupBy('date')
-            ->selectRaw('SUM(total_value) as day_value')
+            ->selectRaw('SUM(total_value + left_out_value) as day_value')
             ->orderByDesc('day_value')
             ->value('day_value') ?? 0);
 
@@ -388,7 +388,7 @@ class LedgerController extends Controller
             ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
             ->selectRaw('
                 date,
-                SUM(total_value) as value,
+                SUM(total_value + left_out_value) as value,
                 SUM(moon_ore_value) as moon,
                 SUM(regular_ore_value) as ore,
                 SUM(ice_value) as ice,
@@ -399,6 +399,17 @@ class LedgerController extends Controller
             ->groupBy('date')
             ->orderBy('date')
             ->get();
+
+        $leftOut = $this->leftOut($characterIds, $startDate, $endDate, $specificCharacterId, fn ($day) => Carbon::parse($day->date)->toDateString());
+        foreach ($dailyData as $day) {
+            $extra = $leftOut[Carbon::parse($day->date)->toDateString()] ?? null;
+            if ($extra === null) {
+                continue;
+            }
+            foreach (['moon' => 'moon', 'ore' => 'regular', 'ice' => 'ice', 'gas' => 'gas', 'abyssal' => 'abyssal', 'triglavian' => 'triglavian'] as $kind => $group) {
+                $day->{$kind} = (float) $day->{$kind} + $extra[$group];
+            }
+        }
 
         // Top ores by value (uses a fresh query builder)
         $topOres = ($baseQuery())
@@ -432,6 +443,20 @@ class LedgerController extends Controller
                 'data' => $topOreData,
             ],
         ];
+    }
+
+    /**
+     * The mining the daily summaries leave out of their tax figures, which
+     * every figure here for what was mined adds back. Tax figures never do.
+     */
+    protected function leftOut($characterIds, $from, $to, $specificCharacterId = null, ?callable $keyOf = null): array
+    {
+        $ids = collect($characterIds)->map(fn ($id) => (int) $id);
+        if ($specificCharacterId) {
+            $ids = $ids->intersect([(int) $specificCharacterId]);
+        }
+
+        return $this->summaryService->leftOutTotals($ids->values()->all(), $from, $to, $keyOf);
     }
 
     /**
@@ -536,7 +561,7 @@ class LedgerController extends Controller
 
         $myTotal = (float) MiningLedgerDailySummary::whereIn('character_id', $mine)
             ->whereBetween('date', [$startDate, $endDate])
-            ->sum('total_value');
+            ->sum(DB::raw('total_value + left_out_value'));
 
         if ($myTotal <= 0) {
             return null;
@@ -562,7 +587,7 @@ class LedgerController extends Controller
 
         $totals = MiningLedgerDailySummary::whereIn('character_id', $others)
             ->whereBetween('date', [$startDate, $endDate])
-            ->select('character_id', DB::raw('SUM(total_value) as char_total'))
+            ->select('character_id', DB::raw('SUM(total_value + left_out_value) as char_total'))
             ->groupBy('character_id')
             ->pluck('char_total', 'character_id');
 
@@ -599,7 +624,7 @@ class LedgerController extends Controller
         $monthlyData = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->where('date', '>=', $sixMonthsAgo)
             ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
-            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as month_key, SUM(total_value) as total")
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as month_key, SUM(total_value + left_out_value) as total")
             ->groupBy('month_key')
             ->get()
             ->keyBy('month_key');
@@ -630,8 +655,8 @@ class LedgerController extends Controller
             ->whereBetween('date', [$startDate, $endDate])
             ->selectRaw('
                 character_id,
-                SUM(total_value) as total_value,
-                SUM(total_quantity) as quantity,
+                SUM(total_value + left_out_value) as total_value,
+                SUM(total_quantity + left_out_quantity) as quantity,
                 COUNT(DISTINCT date) as sessions
             ')
             ->groupBy('character_id')
