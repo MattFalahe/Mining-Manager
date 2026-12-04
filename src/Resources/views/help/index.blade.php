@@ -1231,7 +1231,7 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li>
                             <strong>Best Day on My Mining.</strong> It was the best day of any one character, so
                             with several characters it could come out below the Daily Average. It is the best day
-                            of all the characters in view together now.
+                            of all the characters in view together now. Reported by Kei Katsushika.
                         </li>
                         <li>
                             <strong>Cancelled pulls.</strong> A pull cancelled in game no longer shows on All
@@ -1388,6 +1388,12 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                             <strong>Dialogs.</strong> Investigate and Resolve on Theft Detection, New Schedule,
                             Send to Discord, Generate Code and the webhook dialog open on top of the page and take
                             clicks.
+                        </li>
+                        <li>
+                            <strong>Info boxes on a phone.</strong> On a narrow screen the boxes on the Dashboard,
+                            My Mining, the ledger, tax, event, moon and theft pages and this Help showed their icon
+                            and no text. The icon sits above the label and the number now. The Extraction
+                            Simulator's four quick stats sit two to a row, so a long ore name no longer breaks.
                         </li>
                     </ul>
                 </div>

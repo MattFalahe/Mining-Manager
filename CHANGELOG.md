@@ -17,7 +17,7 @@ All notable changes to Mining Manager will be documented in this file.
 
 ### Mining Ledger
 
-- Fixed: **Best Day on My Mining was one character's best day.** It took the best day of any single character, while Daily Average is worked out on the whole account, so with several characters Best Day could come out below the average. It adds up each day across the characters in view now and takes the best. With one character picked it comes out the same as before.
+- Fixed: **Best Day on My Mining was one character's best day.** It took the best day of any single character, while Daily Average is worked out on the whole account, so with several characters Best Day could come out below the average. It adds up each day across the characters in view now and takes the best. With one character picked it comes out the same as before. Reported by Kei Katsushika.
 - **My Performance.** A new tab on the Mining Ledger, next to My Mining, with Analytics' performance charts for your own characters: mining trends, ore by ISK and by quantity, each character's activity, systems, and the week by day, split by character. Filter by dates, source and ore type, by one of the corporations your characters are in, and by all your characters or one of them. Members can open it, and it never shows anyone else's characters.
 
 ### Pricing
