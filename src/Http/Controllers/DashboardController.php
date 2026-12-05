@@ -1374,6 +1374,7 @@ class DashboardController extends Controller
         $months = [];
         $refinedValue = [];
         $taxPaid = [];
+        $taxWaived = [];
         $eventBonus = [];
 
         // Get stored statistics for closed months
@@ -1421,6 +1422,7 @@ class DashboardController extends Controller
             $months[] = $monthKey;
             $refinedValue[] = $value;
             $taxPaid[] = $tax;
+            $taxWaived[] = $this->waivedOnMonthBills($characterIds, $month);
             $eventBonus[] = $eventBonusAmount;
         }
 
@@ -1428,6 +1430,7 @@ class DashboardController extends Controller
             'labels' => $months,
             'refined_value' => $refinedValue,
             'tax_paid' => $taxPaid,
+            'tax_waived' => $taxWaived,
             'event_bonus' => $eventBonus,
         ];
     }
@@ -1570,21 +1573,6 @@ class DashboardController extends Controller
                 ->where('month', $month->format('Y-m-01'))
                 ->sum('amount_owed');
 
-            // Let off on the month's bills: never collected, but not owed
-            // either, so it is not part of the gap between the other two.
-            $waivedAmount = (float) MiningTax::whereIn('character_id', $characterIds)
-                ->where('month', $month->format('Y-m-01'))
-                ->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES)
-                ->sum(DB::raw('GREATEST(amount_owed - COALESCE(amount_paid, 0), 0)'));
-
-            // And the part waived on bills still collected for the rest.
-            if (MiningTax::recordsPartWaiver()) {
-                $waivedAmount += (float) MiningTax::whereIn('character_id', $characterIds)
-                    ->where('month', $month->format('Y-m-01'))
-                    ->whereNotIn('status', MiningTax::WRITTEN_OFF_STATUSES)
-                    ->sum('waived_amount');
-            }
-
             // For current month, always use daily summaries as the estimate
             // (single source of truth for tax), falling back to mining_taxes if available
             if ($i === 0) {
@@ -1602,7 +1590,7 @@ class DashboardController extends Controller
             $months[] = $month->format('Y-m');
             $collected[] = $collectedAmount;
             $owed[] = $owedAmount;
-            $waived[] = round($waivedAmount, 2);
+            $waived[] = $this->waivedOnMonthBills($characterIds, $month);
         }
 
         return [
@@ -1611,6 +1599,30 @@ class DashboardController extends Controller
             'owed' => $owed,
             'waived' => $waived,
         ];
+    }
+
+    /**
+     * What was let off on these characters' bills for a month: the rest of
+     * each bill waived or exempted whole, and the part waived on bills still
+     * collected for the rest. Never collected, but not owed either, so it is
+     * not part of the gap between billed and paid.
+     */
+    private function waivedOnMonthBills($characterIds, Carbon $month): float
+    {
+        $bills = MiningTax::whereIn('character_id', $characterIds)
+            ->where('month', $month->format('Y-m-01'));
+
+        $waived = (float) (clone $bills)
+            ->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES)
+            ->sum(DB::raw('GREATEST(amount_owed - COALESCE(amount_paid, 0), 0)'));
+
+        if (MiningTax::recordsPartWaiver()) {
+            $waived += (float) (clone $bills)
+                ->whereNotIn('status', MiningTax::WRITTEN_OFF_STATUSES)
+                ->sum('waived_amount');
+        }
+
+        return round($waived, 2);
     }
 
     /**

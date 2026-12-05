@@ -1011,6 +1011,12 @@ $(document).ready(function() {
                 borderColor: 'rgb(255, 99, 132)',
                 borderWidth: 1
             }, {
+                label: 'Tax Waived',
+                data: {!! json_encode($personalMiningIncomeChart['tax_waived'] ?? []) !!},
+                backgroundColor: 'rgba(160, 160, 160, 0.7)',
+                borderColor: 'rgb(160, 160, 160)',
+                borderWidth: 1
+            }, {
                 label: 'Event Bonus',
                 data: {!! json_encode($personalMiningIncomeChart['event_bonus']) !!},
                 backgroundColor: 'rgba(255, 206, 86, 0.8)',

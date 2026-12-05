@@ -339,6 +339,12 @@
                                             incl. &minus;{{ number_format($totals['event_discount_total'], 0) }} ISK event discount
                                         </small>
                                     @endif
+                                    @if(($taxWaived['amount'] ?? 0) > 0)
+                                        <small class="d-block text-light" title="{{ trans('mining-manager::ledger.tax_waived_on_bills_help') }}">
+                                            <i class="fas fa-hand-holding-usd"></i>
+                                            {{ trans_choice('mining-manager::ledger.tax_waived_on_bills', $taxWaived['bills'], ['amount' => number_format($taxWaived['amount'], 0), 'count' => $taxWaived['bills']]) }}
+                                        </small>
+                                    @endif
                                 </div>
                             </div>
                         </div>

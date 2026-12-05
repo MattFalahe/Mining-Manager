@@ -324,6 +324,16 @@ class TaxController extends Controller
             'collection_rate' => $collectionRate,
             'written_off' => $writtenOff['amount'],
             'written_off_count' => $writtenOff['bills'],
+            'owed_breakdown' => [
+                'billed' => $outstanding['owed_billed'],
+                'waived' => $outstanding['owed_waived'],
+                'paid' => $outstanding['owed_paid'],
+            ],
+            'overdue_breakdown' => [
+                'billed' => $outstanding['overdue_billed'],
+                'waived' => $outstanding['overdue_waived'],
+                'paid' => $outstanding['overdue_paid'],
+            ],
         ];
 
         // Add corp vs guest breakdown if moon owner is configured
@@ -2035,6 +2045,22 @@ class TaxController extends Controller
             $currentPeriodEnd
         );
 
+        // Every bill of the account with tax let off, waived whole or in part,
+        // or exempted, newest first, for the banner beside the event discount.
+        $partWaiver = MiningTax::recordsPartWaiver();
+        $waivedBills = MiningTax::whereIn('character_id', $taxCharacterIds)
+            ->where(function ($q) use ($partWaiver) {
+                $q->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES);
+
+                if ($partWaiver) {
+                    $q->orWhere('waived_amount', '>', 0);
+                }
+            })
+            ->orderByRaw('COALESCE(period_start, month) DESC')
+            ->get()
+            ->filter(fn (MiningTax $bill) => $bill->getWrittenOffAmount() > 0)
+            ->values();
+
         // Get payment statistics (all time)
         // Everything paid, instalments on unsettled bills included. Counting
         // settled bills alone left this card short of the Totals row beneath it
@@ -2088,6 +2114,7 @@ class TaxController extends Controller
         return view('mining-manager::taxes.my-taxes', compact(
             'creditBalance',
             'creditRecords',
+            'waivedBills',
             'taxHistory',
             'summary',
             'currentTax',

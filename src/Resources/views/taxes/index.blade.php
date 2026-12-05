@@ -52,6 +52,7 @@
                                     <span class="info-box-text">{{ trans('mining-manager::taxes.total_owed') }}</span>
                                     <span class="info-box-number">{{ number_format($summary['total_owed'], 0) }}</span>
                                     <small>ISK ({{ $summary['unpaid_count'] }} {{ trans('mining-manager::taxes.members') }})</small>
+                                    @include('mining-manager::taxes.partials.owed-breakdown', ['breakdown' => $summary['owed_breakdown'] ?? []])
                                 </div>
                             </div>
                         </div>
@@ -66,6 +67,7 @@
                                     <span class="info-box-text">{{ trans('mining-manager::taxes.overdue') }}</span>
                                     <span class="info-box-number">{{ number_format($summary['overdue_amount'], 0) }}</span>
                                     <small>ISK ({{ $summary['overdue_count'] }} {{ trans('mining-manager::taxes.members') }})</small>
+                                    @include('mining-manager::taxes.partials.owed-breakdown', ['breakdown' => $summary['overdue_breakdown'] ?? []])
                                 </div>
                             </div>
                         </div>

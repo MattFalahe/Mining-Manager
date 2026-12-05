@@ -82,6 +82,7 @@ return [
     // Chart labels
     'refined_value' => 'Refined Value',
     'tax_paid' => 'Tax Paid',
+    'tax_waived' => 'Tax Waived',
     'event_bonus' => 'Event Bonus',
     
     // Ore groups

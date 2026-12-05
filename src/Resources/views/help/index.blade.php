@@ -1338,7 +1338,9 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                             was waived this month, and reports show it on a line of its own. A waived or exempted
                             bill can't be marked paid or sent a reminder. You can waive 25%, 50% or 75% of a bill
                             instead of all of it: the member owes the rest, and their bill, My Taxes, the invoice and
-                            reminders show what was waived and what is left to pay. See Waiving a bill in this Help.
+                            reminders show what was waived and what is left to pay. Mining Summary, Tax Overview's
+                            Total Owed and Overdue, the income chart on the dashboard and My Taxes' banner and Tax
+                            Trend show what was waived too. See Waiving a bill in this Help.
                         </li>
                         <li>
                             <strong>Assign to invoice.</strong> Assigning a wallet payment to a bill by hand answered
@@ -2105,6 +2107,8 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li>The bill stays open for the rest. It gets reminders, turns overdue if the rest isn't paid by its due date, and the wallet check pays it as usual. When the rest comes in it is paid.</li>
                         <li>If more was paid than is now due, the bill is paid and what was paid beyond it goes back to the member's balance, as for a bill waived whole.</li>
                         <li>The member sees the share waived and what is left to pay on the bill's page and My Taxes, and how much was waived in the tax banner on their dashboard and on My Mining. The invoice, reminders and the overdue notice ask for what is left and say how much was waived, on Discord, Slack and EVE mail.</li>
+                        <li>Tax Overview's Total Owed and Overdue say what their bills were for, how much of that was waived and how much is paid.</li>
+                        <li>Wherever a member looks back, waived tax shows beside the rest, whole or in part: Total Tax on Mining Summary, a Tax Waived bar on the dashboard's income chart, and on My Taxes a banner with everything waived on their bills and an Amount Waived line on Tax Trend.</li>
                         <li>While the bill is open, open Waive again to change the share either way, or pick None to take it off. Once it is paid, set it back to Unpaid with Change Status first.</li>
                         <li>100% lets off whatever is left, as below. A bill waived in part is not let off: Manager Core hears <code>mining.tax_paid</code> once it is settled, not <code>mining.tax_written_off</code>.</li>
                         <li>Like a bill with money on it, it keeps what it was for. Recalculating its period doesn't work it out again.</li>

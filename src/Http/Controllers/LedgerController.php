@@ -936,6 +936,17 @@ class LedgerController extends Controller
             $totals['total_tax'] = array_sum(array_column($halfTaxes, 'tax'));
         }
 
+        // What the bills for these days let off. A bill covers all of a
+        // character's mining, so a slice of the ore says nothing of it.
+        $taxWaived = ['amount' => 0.0, 'bills' => 0];
+        if ($scope !== LedgerSummaryService::SCOPE_MOONS && $ore === 'all') {
+            $taxWaived = $this->waivedOnBills(
+                $this->summaryCharacterIds($summaries),
+                $period ? $period[0] : $monthDate,
+                $period ? $period[1] : $monthDate->copy()->endOfMonth()
+            );
+        }
+
         // Slices that read the ledger's ore flags say when the flags were
         // corrected, as the Performance Charts do, when the days shown reach
         // back before it.
@@ -967,7 +978,43 @@ class LedgerController extends Controller
             'half' => $half,
             'periodNav' => $biweekly ? $this->summaryPeriodNav($request, $monthDate, $half, $halves, $periodHelper) : null,
             'halfTaxes' => $halfTaxes,
+            'taxWaived' => $taxWaived,
         ]);
+    }
+
+    /**
+     * What bills covering any of these days let off, waived whole or in
+     * part, or exempted, and on how many bills. Bills are picked the way My
+     * Mining picks them: any bill whose days reach into the window.
+     *
+     * @param array<int, int> $characterIds
+     * @return array{amount: float, bills: int}
+     */
+    protected function waivedOnBills(array $characterIds, Carbon $from, Carbon $to): array
+    {
+        if (empty($characterIds)) {
+            return ['amount' => 0.0, 'bills' => 0];
+        }
+
+        $partWaiver = MiningTax::recordsPartWaiver();
+
+        $bills = MiningTax::whereIn('character_id', $characterIds)
+            ->where(function ($q) use ($partWaiver) {
+                $q->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES);
+
+                if ($partWaiver) {
+                    $q->orWhere('waived_amount', '>', 0);
+                }
+            })
+            ->whereRaw('COALESCE(period_start, month) <= ?', [$to->toDateString()])
+            ->whereRaw('COALESCE(period_end, LAST_DAY(month)) >= ?', [$from->toDateString()])
+            ->get(array_merge(['id', 'status'], MiningTax::moneyColumns()))
+            ->filter(fn (MiningTax $bill) => $bill->getWrittenOffAmount() > 0);
+
+        return [
+            'amount' => round($bills->sum(fn (MiningTax $bill) => $bill->getWrittenOffAmount()), 2),
+            'bills' => $bills->count(),
+        ];
     }
 
     /**

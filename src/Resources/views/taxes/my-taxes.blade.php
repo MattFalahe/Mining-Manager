@@ -361,6 +361,32 @@
     </div>
     @endif
 
+    {{-- WAIVED TAX BANNER: everything let off on the account's bills, and what is left on the ones still collected --}}
+    @php
+        $waivedBills = $waivedBills ?? collect();
+        $waivedTotal = $waivedBills->sum(fn ($bill) => $bill->getWrittenOffAmount());
+        $waivedOpenBills = $waivedBills->filter(fn ($bill) => $bill->isPartWaived() && in_array($bill->status, \MiningManager\Models\MiningTax::OUTSTANDING_STATUSES, true));
+    @endphp
+    @if($waivedBills->isNotEmpty())
+    <div class="row">
+        <div class="col-12">
+            <div class="alert alert-info d-flex align-items-center" role="alert">
+                <i class="fas fa-hand-holding-usd fa-2x mr-3"></i>
+                <div>
+                    <strong>{{ trans('mining-manager::taxes.banner_waived_title') }}</strong>
+                    <span class="h5 mb-0 ml-2">{{ number_format($waivedTotal, 0) }} ISK</span>
+                    <small class="ml-1">{{ trans_choice('mining-manager::taxes.banner_waived_bills', $waivedBills->count(), ['count' => $waivedBills->count()]) }}</small>
+                    @foreach($waivedOpenBills as $waivedBill)
+                        <br>{{ trans('mining-manager::taxes.banner_waived_open', ['period' => $waivedBill->formatted_period, 'share' => $waivedBill->getPartWaivedShare(), 'amount' => number_format($waivedBill->getPartWaived(), 0), 'left' => number_format($waivedBill->getRemainingBalance(), 0)]) }}
+                    @endforeach
+                    <br>
+                    <small class="text-muted">{{ trans('mining-manager::taxes.banner_waived_note') }}</small>
+                </div>
+            </div>
+        </div>
+    </div>
+    @endif
+
     {{-- CURRENT PERIOD MINING BREAKDOWN --}}
     @if(!empty($currentMonthBreakdown))
     <div class="row">
@@ -787,6 +813,7 @@ $('.download-receipt').on('click', function() {
         ->map(fn($group) => [
             'owed' => $group->sum('amount_owed'),
             'paid' => $group->sum('amount_paid'),
+            'waived' => $group->sum(fn($t) => $t->getWrittenOffAmount()),
         ]);
 
     // Build complete 12-month timeline with zeros for missing months
@@ -798,6 +825,7 @@ $('.download-receipt').on('click', function() {
             'label' => $m->format('M Y'),
             'owed'  => $monthlyTotals->get($key)['owed'] ?? 0,
             'paid'  => $monthlyTotals->get($key)['paid'] ?? 0,
+            'waived' => $monthlyTotals->get($key)['waived'] ?? 0,
         ]);
     }
 @endphp
@@ -819,6 +847,15 @@ const taxTrendData = {
             data: @json($chartData->pluck('paid')->values()),
             borderColor: 'rgba(0, 210, 255, 1)',
             backgroundColor: 'rgba(0, 210, 255, 0.2)',
+            borderWidth: 2,
+            fill: true,
+            tension: 0.4
+        },
+        {
+            label: '{{ trans("mining-manager::taxes.amount_waived_label") }}',
+            data: @json($chartData->pluck('waived')->values()),
+            borderColor: 'rgba(160, 160, 160, 1)',
+            backgroundColor: 'rgba(160, 160, 160, 0.2)',
             borderWidth: 2,
             fill: true,
             tension: 0.4

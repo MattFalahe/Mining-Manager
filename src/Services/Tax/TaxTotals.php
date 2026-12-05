@@ -25,12 +25,19 @@ class TaxTotals
      * once isOverdue() says so: the same rule as the red badge Tax Overview
      * shows beside it and the overdue wording the reminders use.
      *
+     * Each half also says what its bills were for, how much of that was
+     * waived and how much already paid, so a card can show how what is left
+     * came about: billed, less waived, less paid.
+     *
      * @param \Illuminate\Database\Eloquent\Builder $bills already scoped to whoever is looking
-     * @return array{owed: float, owed_count: int, overdue: float, overdue_count: int}
+     * @return array{owed: float, owed_count: int, owed_billed: float, owed_waived: float, owed_paid: float, overdue: float, overdue_count: int, overdue_billed: float, overdue_waived: float, overdue_paid: float}
      */
     public static function outstanding($bills): array
     {
-        $totals = ['owed' => 0.0, 'owed_count' => 0, 'overdue' => 0.0, 'overdue_count' => 0];
+        $totals = [];
+        foreach (['owed', 'overdue'] as $key) {
+            $totals += [$key => 0.0, $key . '_count' => 0, $key . '_billed' => 0.0, $key . '_waived' => 0.0, $key . '_paid' => 0.0];
+        }
 
         $open = (clone $bills)->outstanding()
             ->get(array_merge(['id', 'status', 'due_date', 'period_end', 'month'], MiningTax::moneyColumns()));
@@ -42,10 +49,16 @@ class TaxTotals
             $key = $late ? 'overdue' : 'owed';
             $totals[$key] += $bill->getRemainingBalance();
             $totals[$key . '_count']++;
+            $totals[$key . '_billed'] += (float) $bill->amount_owed;
+            $totals[$key . '_waived'] += $bill->getPartWaived();
+            $totals[$key . '_paid'] += min((float) ($bill->amount_paid ?? 0), $bill->getAmountDue());
         }
 
-        $totals['owed'] = round($totals['owed'], 2);
-        $totals['overdue'] = round($totals['overdue'], 2);
+        foreach ($totals as $name => $value) {
+            if (is_float($value)) {
+                $totals[$name] = round($value, 2);
+            }
+        }
 
         return $totals;
     }

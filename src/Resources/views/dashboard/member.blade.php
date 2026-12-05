@@ -583,6 +583,13 @@ const miningIncomeChart = new Chart(miningIncomeCtx, {
                 borderWidth: 1
             },
             {
+                label: '{{ trans("mining-manager::dashboard.tax_waived") }}',
+                data: chartData.miningIncome.tax_waived || [],
+                backgroundColor: 'rgba(160, 160, 160, 0.7)',
+                borderColor: 'rgba(160, 160, 160, 1)',
+                borderWidth: 1
+            },
+            {
                 label: '{{ trans("mining-manager::dashboard.event_bonus") }}',
                 data: chartData.miningIncome.event_bonus,
                 backgroundColor: 'rgba(161, 198, 60, 0.8)',

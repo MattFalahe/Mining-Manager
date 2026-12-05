@@ -262,6 +262,8 @@ return [
     'ore_any_moons' => 'Moon ore: all moons',
     'tax_on_slice' => 'On :slice',
     'other_moons_untaxed' => 'Moon ore from other moons is never taxed',
+    'tax_waived_on_bills' => '{1} :amount ISK waived on :count bill|[2,*] :amount ISK waived on :count bills',
+    'tax_waived_on_bills_help' => 'Let off on the bills for these days, whole or in part. The tax above is what the mining came to, and the bills ask that much less.',
     'period' => 'Period',
     'previous_period' => 'Previous period',
     'next_period' => 'Next period',
