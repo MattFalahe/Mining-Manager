@@ -375,9 +375,9 @@ class WalletTransferService
         }
 
         $tolerance = (float) $this->settings->getSetting('payment.match_tolerance', 100);
-        if (abs($result['amount'] - (float) $tax->amount_owed) > $tolerance) {
-            Log::warning("Mining Manager: amount differs from invoice for code '{$code}': owed " .
-                number_format($tax->amount_owed, 2) . ', paid ' . number_format($result['amount'], 2));
+        if (abs($result['amount'] - $tax->getAmountDue()) > $tolerance) {
+            Log::warning("Mining Manager: amount differs from invoice for code '{$code}': due " .
+                number_format($tax->getAmountDue(), 2) . ', paid ' . number_format($result['amount'], 2));
         }
 
         if (!($options['apply'] ?? true)) {
@@ -393,7 +393,10 @@ class WalletTransferService
         $result['allocations'] = $allocation['allocations'];
         $result['credited'] = $allocation['credited'];
 
-        if (!$allocation['applied']) {
+        // The code can be for a bill that has since been let off. Then the
+        // money goes to their other bills or their balance, and it only
+        // counts as not applied when it found neither.
+        if (!$allocation['applied'] && $allocation['credited'] <= 0) {
             $result['reason'] = $allocation['reason'];
         }
 
@@ -563,25 +566,11 @@ class WalletTransferService
             $result['reason'] = $allocation['reason'];
         }
 
-        // A codeless payment leaves no trail back to the invoice, so record
-        // one. The code reads MANUAL rather than a generated string because it
-        // was never quoted by the member.
-        if ($allocation['applied']) {
-            TaxCode::firstOrCreate(
-                [
-                    'mining_tax_id' => $tax->id,
-                    'character_id' => $tax->character_id,
-                    'transaction_id' => $transactionId,
-                ],
-                [
-                    'code' => 'MANUAL',
-                    'status' => 'used',
-                    'generated_at' => Carbon::now(),
-                    'used_at' => Carbon::now(),
-                    'notes' => $options['notes'] ?? 'Assigned by hand from wallet verification',
-                ]
-            );
-        }
+        // The allocation rows are the trail back to the invoice: who assigned
+        // it, when and with what note. A payment code row called MANUAL used
+        // to be written here as well. Codes are unique, so only the first
+        // assignment on an install could write it, and every one after failed
+        // on it with the payment already applied.
 
         return $result;
     }
@@ -671,70 +660,6 @@ class WalletTransferService
     }
 
     /**
-     * Reverse every payment against an invoice and reopen it.
-     *
-     * Distinct from unassign(): this works from the invoice side and drops
-     * everything credited to it, which is what you want when an invoice was
-     * settled in error rather than when one payment went to the wrong place.
-     */
-    public function reversePayment(int $taxId, string $reason): bool
-    {
-        try {
-            return DB::transaction(function () use ($taxId, $reason) {
-                $tax = MiningTax::findOrFail($taxId);
-
-                if ($tax->status !== 'paid' && $tax->status !== 'partial') {
-                    throw new \Exception('Invoice is not marked as paid');
-                }
-
-                // Release the claims too, otherwise the payments stay consumed
-                // and can never be reassigned anywhere.
-                $transactionIds = PaymentAllocation::where('mining_tax_id', $taxId)
-                    ->whereNotNull('transaction_id')
-                    ->pluck('transaction_id')
-                    ->unique()
-                    ->all();
-
-                PaymentAllocation::where('mining_tax_id', $taxId)->delete();
-
-                if (!empty($transactionIds)) {
-                    $stillUsed = PaymentAllocation::whereIn('transaction_id', $transactionIds)
-                        ->pluck('transaction_id')
-                        ->unique()
-                        ->all();
-
-                    $releasable = array_diff($transactionIds, $stillUsed);
-
-                    if (!empty($releasable)) {
-                        ProcessedTransaction::whereIn('transaction_id', $releasable)->delete();
-                    }
-                }
-
-                $tax->update([
-                    'amount_paid' => 0,
-                    'paid_at' => null,
-                    'status' => 'unpaid',
-                    'transaction_id' => null,
-                    'notes' => ($tax->notes ? $tax->notes . "\n" : '') .
-                        Carbon::now()->toDateTimeString() . " - Payment reversed. Reason: {$reason}",
-                ]);
-
-                TaxCode::where('mining_tax_id', $tax->id)
-                    ->where('status', 'used')
-                    ->update(['status' => 'cancelled']);
-
-                Log::info("Mining Manager: reversed all payments for invoice {$taxId}");
-
-                return true;
-            });
-        } catch (\Exception $e) {
-            Log::error('Mining Manager: error reversing payment: ' . $e->getMessage());
-
-            return false;
-        }
-    }
-
-    /**
      * Find the donation that settles a given invoice, by tax code.
      *
      * @return array|null
@@ -776,12 +701,12 @@ class WalletTransferService
             }
 
             $tolerance = (float) $this->settings->getSetting('payment.match_tolerance', 100);
-            $amountDiff = abs(abs((float) $transaction->amount) - (float) $taxRecord->amount_owed);
+            $amountDiff = abs(abs((float) $transaction->amount) - $taxRecord->getAmountDue());
             $amountMismatch = $amountDiff > $tolerance;
 
             if ($amountMismatch) {
-                Log::warning("Mining Manager: amount differs for invoice {$taxRecord->id}, owed " .
-                    number_format($taxRecord->amount_owed, 2) . ', paid ' .
+                Log::warning("Mining Manager: amount differs for invoice {$taxRecord->id}, due " .
+                    number_format($taxRecord->getAmountDue(), 2) . ', paid ' .
                     number_format(abs($transaction->amount), 2));
             }
 
@@ -828,8 +753,10 @@ class WalletTransferService
             $donations->pluck('id')->map(fn ($id) => (int) $id)->all()
         );
 
+        $byHand = array_flip($this->assignedByHand(array_keys($claimed)));
+
         return $donations
-            ->map(function ($donation) use ($claimed) {
+            ->map(function ($donation) use ($claimed, $byHand) {
                 $id = (int) $donation->id;
 
                 // Being claimed is what makes a payment verified. Pointing at
@@ -837,9 +764,36 @@ class WalletTransferService
                 $donation->verified = array_key_exists($id, $claimed);
                 $donation->mismatch = false;
                 $donation->matched_tax_id = $claimed[$id] ?? null;
+                $donation->undoable = isset($byHand[$id]);
 
                 return $donation;
             });
+    }
+
+    /**
+     * The payments among these that a director assigned by hand, to a bill or
+     * to account balance. Those are the ones Undo assignment is offered on: a
+     * payment the matcher placed would only be matched again on its next run.
+     *
+     * @param  array<int>  $transactionIds
+     * @return array<int>
+     */
+    private function assignedByHand(array $transactionIds): array
+    {
+        if (empty($transactionIds)) {
+            return [];
+        }
+
+        $toBills = PaymentAllocation::whereIn('transaction_id', $transactionIds)
+            ->whereNull('credit_id')
+            ->where('source', PaymentAllocation::SOURCE_MANUAL)
+            ->pluck('transaction_id');
+
+        $toBalance = \MiningManager\Models\PaymentCredit::whereIn('transaction_id', $transactionIds)
+            ->whereNotNull('created_by')
+            ->pluck('transaction_id');
+
+        return $toBills->merge($toBalance)->map(fn ($id) => (int) $id)->unique()->values()->all();
     }
 
     /**
@@ -1067,7 +1021,7 @@ class WalletTransferService
                 ->where('paid_at', '>=', $thisMonth)
                 ->count(),
             'partial_payments' => MiningTax::where('status', 'partial')->count(),
-            'total_unpaid' => MiningTax::where('status', 'unpaid')->sum('amount_owed'),
+            'total_unpaid' => MiningTax::where('status', 'unpaid')->sum(DB::raw(MiningTax::amountDueSql())),
             'average_payment_time' => $this->calculateAveragePaymentTime(),
         ];
     }

@@ -251,12 +251,11 @@ class LedgerController extends Controller
             ->whereBetween('date', [$startDate, $endDate])
             ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
             ->selectRaw('
-                SUM(total_quantity) as total_quantity,
-                SUM(total_value) as total_value,
+                SUM(total_quantity + left_out_quantity) as total_quantity,
+                SUM(total_value + left_out_value) as total_value,
                 SUM(total_tax) as total_tax,
                 SUM(event_discount_total) as event_discount_total,
-                COUNT(DISTINCT date) as active_days,
-                MAX(total_value) as best_day_value
+                COUNT(DISTINCT date) as active_days
             ')
             ->first();
 
@@ -270,8 +269,16 @@ class LedgerController extends Controller
             ->selectRaw('COALESCE(SUM(mining_ledger.quantity * invTypes.volume), 0) as total_volume')
             ->value('total_volume');
 
-        // Best single day by value (from daily summaries)
-        $bestDayValue = (float) ($agg->best_day_value ?? 0);
+        // Best day across every character shown. The summaries hold a row per
+        // character per day, so their own maximum is one character's best day,
+        // which can sit below the daily average of an account with several.
+        $bestDayValue = (float) (MiningLedgerDailySummary::whereIn('character_id', $characterIds)
+            ->whereBetween('date', [$startDate, $endDate])
+            ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
+            ->groupBy('date')
+            ->selectRaw('SUM(total_value + left_out_value) as day_value')
+            ->orderByDesc('day_value')
+            ->value('day_value') ?? 0);
 
         // The bills that cover any of the days shown, each counted whole, as
         // it was billed. A bill's month is only the month it falls in, which a
@@ -287,6 +294,8 @@ class LedgerController extends Controller
         $taxBilled = (float) $bills->sum('amount_owed');
         $paidTaxAmount = (float) $bills->sum('amount_paid');
         $leftToPay = (float) $bills->sum(fn ($bill) => $bill->getRemainingBalance());
+        // Waived on bills still collected for the rest; bills let off whole are left out above.
+        $taxWaived = (float) $bills->sum(fn ($bill) => $bill->getPartWaived());
 
         // Estimated tax: daily summaries first, then the raw ledger. When both
         // say nothing is due, nothing is: mining can be untaxed (exempt, a 0%
@@ -318,6 +327,7 @@ class LedgerController extends Controller
             'estimated_tax_this_month' => $estimatedTax,
             'total_tax_billed' => $taxBilled,
             'total_tax_paid' => $paidTaxAmount,
+            'total_tax_waived' => $taxWaived,
             'tax_outstanding' => $leftToPay,
             'bills_covering' => $bills->count(),
             'next_payment' => $this->nextPayment($characterIds),
@@ -378,7 +388,7 @@ class LedgerController extends Controller
             ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
             ->selectRaw('
                 date,
-                SUM(total_value) as value,
+                SUM(total_value + left_out_value) as value,
                 SUM(moon_ore_value) as moon,
                 SUM(regular_ore_value) as ore,
                 SUM(ice_value) as ice,
@@ -389,6 +399,17 @@ class LedgerController extends Controller
             ->groupBy('date')
             ->orderBy('date')
             ->get();
+
+        $leftOut = $this->leftOut($characterIds, $startDate, $endDate, $specificCharacterId, fn ($day) => Carbon::parse($day->date)->toDateString());
+        foreach ($dailyData as $day) {
+            $extra = $leftOut[Carbon::parse($day->date)->toDateString()] ?? null;
+            if ($extra === null) {
+                continue;
+            }
+            foreach (['moon' => 'moon', 'ore' => 'regular', 'ice' => 'ice', 'gas' => 'gas', 'abyssal' => 'abyssal', 'triglavian' => 'triglavian'] as $kind => $group) {
+                $day->{$kind} = (float) $day->{$kind} + $extra[$group];
+            }
+        }
 
         // Top ores by value (uses a fresh query builder)
         $topOres = ($baseQuery())
@@ -422,6 +443,20 @@ class LedgerController extends Controller
                 'data' => $topOreData,
             ],
         ];
+    }
+
+    /**
+     * The mining the daily summaries leave out of their tax figures, which
+     * every figure here for what was mined adds back. Tax figures never do.
+     */
+    protected function leftOut($characterIds, $from, $to, $specificCharacterId = null, ?callable $keyOf = null): array
+    {
+        $ids = collect($characterIds)->map(fn ($id) => (int) $id);
+        if ($specificCharacterId) {
+            $ids = $ids->intersect([(int) $specificCharacterId]);
+        }
+
+        return $this->summaryService->leftOutTotals($ids->values()->all(), $from, $to, $keyOf);
     }
 
     /**
@@ -475,6 +510,7 @@ class LedgerController extends Controller
             'estimated_tax_this_month' => 0,
             'total_tax_billed' => 0,
             'total_tax_paid' => 0,
+            'total_tax_waived' => 0,
             'tax_outstanding' => 0,
             'bills_covering' => 0,
             'next_payment' => ['overdue_count' => 0, 'overdue_amount' => 0.0, 'next' => null],
@@ -525,7 +561,7 @@ class LedgerController extends Controller
 
         $myTotal = (float) MiningLedgerDailySummary::whereIn('character_id', $mine)
             ->whereBetween('date', [$startDate, $endDate])
-            ->sum('total_value');
+            ->sum(DB::raw('total_value + left_out_value'));
 
         if ($myTotal <= 0) {
             return null;
@@ -551,7 +587,7 @@ class LedgerController extends Controller
 
         $totals = MiningLedgerDailySummary::whereIn('character_id', $others)
             ->whereBetween('date', [$startDate, $endDate])
-            ->select('character_id', DB::raw('SUM(total_value) as char_total'))
+            ->select('character_id', DB::raw('SUM(total_value + left_out_value) as char_total'))
             ->groupBy('character_id')
             ->pluck('char_total', 'character_id');
 
@@ -588,7 +624,7 @@ class LedgerController extends Controller
         $monthlyData = MiningLedgerDailySummary::whereIn('character_id', $characterIds)
             ->where('date', '>=', $sixMonthsAgo)
             ->when($specificCharacterId, fn($q) => $q->where('character_id', $specificCharacterId))
-            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as month_key, SUM(total_value) as total")
+            ->selectRaw("DATE_FORMAT(date, '%Y-%m') as month_key, SUM(total_value + left_out_value) as total")
             ->groupBy('month_key')
             ->get()
             ->keyBy('month_key');
@@ -619,8 +655,8 @@ class LedgerController extends Controller
             ->whereBetween('date', [$startDate, $endDate])
             ->selectRaw('
                 character_id,
-                SUM(total_value) as total_value,
-                SUM(total_quantity) as quantity,
+                SUM(total_value + left_out_value) as total_value,
+                SUM(total_quantity + left_out_quantity) as quantity,
                 COUNT(DISTINCT date) as sessions
             ')
             ->groupBy('character_id')
@@ -900,6 +936,17 @@ class LedgerController extends Controller
             $totals['total_tax'] = array_sum(array_column($halfTaxes, 'tax'));
         }
 
+        // What the bills for these days let off. A bill covers all of a
+        // character's mining, so a slice of the ore says nothing of it.
+        $taxWaived = ['amount' => 0.0, 'bills' => 0];
+        if ($scope !== LedgerSummaryService::SCOPE_MOONS && $ore === 'all') {
+            $taxWaived = $this->waivedOnBills(
+                $this->summaryCharacterIds($summaries),
+                $period ? $period[0] : $monthDate,
+                $period ? $period[1] : $monthDate->copy()->endOfMonth()
+            );
+        }
+
         // Slices that read the ledger's ore flags say when the flags were
         // corrected, as the Performance Charts do, when the days shown reach
         // back before it.
@@ -931,7 +978,43 @@ class LedgerController extends Controller
             'half' => $half,
             'periodNav' => $biweekly ? $this->summaryPeriodNav($request, $monthDate, $half, $halves, $periodHelper) : null,
             'halfTaxes' => $halfTaxes,
+            'taxWaived' => $taxWaived,
         ]);
+    }
+
+    /**
+     * What bills covering any of these days let off, waived whole or in
+     * part, or exempted, and on how many bills. Bills are picked the way My
+     * Mining picks them: any bill whose days reach into the window.
+     *
+     * @param array<int, int> $characterIds
+     * @return array{amount: float, bills: int}
+     */
+    protected function waivedOnBills(array $characterIds, Carbon $from, Carbon $to): array
+    {
+        if (empty($characterIds)) {
+            return ['amount' => 0.0, 'bills' => 0];
+        }
+
+        $partWaiver = MiningTax::recordsPartWaiver();
+
+        $bills = MiningTax::whereIn('character_id', $characterIds)
+            ->where(function ($q) use ($partWaiver) {
+                $q->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES);
+
+                if ($partWaiver) {
+                    $q->orWhere('waived_amount', '>', 0);
+                }
+            })
+            ->whereRaw('COALESCE(period_start, month) <= ?', [$to->toDateString()])
+            ->whereRaw('COALESCE(period_end, LAST_DAY(month)) >= ?', [$from->toDateString()])
+            ->get(array_merge(['id', 'status'], MiningTax::moneyColumns()))
+            ->filter(fn (MiningTax $bill) => $bill->getWrittenOffAmount() > 0);
+
+        return [
+            'amount' => round($bills->sum(fn (MiningTax $bill) => $bill->getWrittenOffAmount()), 2),
+            'bills' => $bills->count(),
+        ];
     }
 
     /**

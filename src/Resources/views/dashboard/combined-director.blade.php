@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::dashboard.director_dashboard'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
 /* ULTRA-AGGRESSIVE CSS OVERRIDES - INLINE TO BEAT EVERYTHING */
 .mining-dashboard .tab-content {
@@ -1011,6 +1011,12 @@ $(document).ready(function() {
                 borderColor: 'rgb(255, 99, 132)',
                 borderWidth: 1
             }, {
+                label: 'Tax Waived',
+                data: {!! json_encode($personalMiningIncomeChart['tax_waived'] ?? []) !!},
+                backgroundColor: 'rgba(160, 160, 160, 0.7)',
+                borderColor: 'rgb(160, 160, 160)',
+                borderWidth: 1
+            }, {
                 label: 'Event Bonus',
                 data: {!! json_encode($personalMiningIncomeChart['event_bonus']) !!},
                 backgroundColor: 'rgba(255, 206, 86, 0.8)',
@@ -1285,7 +1291,8 @@ function initCorpCharts(data) {
         $('#corpMiningByTypeChart').parent().append('<p class="text-center text-muted mt-3">No mining data available</p>');
     }
 
-    // 5) Tax Revenue Chart (dual-dataset: Collected vs Owed)
+    // 5) Tax Revenue Chart: Collected, Waived and Owed. What was waived is
+    // part of what was owed that will never be collected.
     if (data.miningTaxChart) {
         new Chart(document.getElementById('corpTaxChart'), {
             type: 'bar',
@@ -1296,6 +1303,12 @@ function initCorpCharts(data) {
                     data: toFloats(data.miningTaxChart.collected),
                     backgroundColor: 'rgba(75, 192, 192, 0.8)',
                     borderColor: 'rgb(75, 192, 192)',
+                    borderWidth: 1
+                }, {
+                    label: 'Tax Waived (ISK)',
+                    data: toFloats(data.miningTaxChart.waived || []),
+                    backgroundColor: 'rgba(160, 160, 160, 0.7)',
+                    borderColor: 'rgb(160, 160, 160)',
                     borderWidth: 1
                 }, {
                     label: 'Tax Owed (ISK)',

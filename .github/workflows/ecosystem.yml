@@ -1,0 +1,14 @@
+name: Ecosystem
+
+on:
+  # Branches only: a tag points at a commit its branch has already tested.
+  push:
+    branches: ['**']
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  ecosystem:
+    uses: MattFalahe/manager-core/.github/workflows/ecosystem.yml@dev

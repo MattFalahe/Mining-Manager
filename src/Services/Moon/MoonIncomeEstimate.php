@@ -236,7 +236,7 @@ class MoonIncomeEstimate
      *
      * @param string[] $modules Structure Manager's service module names
      */
-    protected function fuel(int $structureTypeId, array $modules, int $hours): ?array
+    public function fuel(int $structureTypeId, array $modules, int $hours): ?array
     {
         if (!class_exists('ManagerCore\\Services\\PluginBridge')) {
             return null;

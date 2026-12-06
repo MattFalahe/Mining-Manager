@@ -97,6 +97,12 @@ Route::group([
             'middleware' => 'can:mining-manager.member',
         ]);
 
+        Route::get('/my-performance', [
+            'as' => 'mining-manager.ledger.my-performance',
+            'uses' => 'MyPerformanceController@index',
+            'middleware' => 'can:mining-manager.member',
+        ]);
+
         Route::get('/reprocessing', [
             'as' => 'mining-manager.ledger.reprocessing',
             'uses' => 'LedgerController@reprocessingCalculator',
@@ -324,6 +330,19 @@ Route::group([
         Route::post('/bulk/send-reminders', [
             'as' => 'mining-manager.taxes.bulk-send-reminders',
             'uses' => 'TaxController@bulkSendReminders',
+            'middleware' => 'can:mining-manager.admin',
+        ]);
+
+        // Letting money go is an admin's call, like setting a bill Exempted.
+        Route::post('/bulk/waive', [
+            'as' => 'mining-manager.taxes.bulk-waive',
+            'uses' => 'TaxController@bulkWaive',
+            'middleware' => 'can:mining-manager.admin',
+        ]);
+
+        Route::post('/{id}/waive', [
+            'as' => 'mining-manager.taxes.waive',
+            'uses' => 'TaxController@waive',
             'middleware' => 'can:mining-manager.admin',
         ]);
 
@@ -559,6 +578,13 @@ Route::group([
             'middleware' => 'can:mining-manager.member',
         ]);
 
+        // Director, Admin or Moon Manager. The OR cannot be one can:
+        // middleware, so MoonExportController checks it.
+        Route::get('/export', [
+            'as' => 'mining-manager.moon.export',
+            'uses' => 'MoonExportController@export',
+        ]);
+
         Route::get('/active', [
             'as' => 'mining-manager.moon.active',
             'uses' => 'MoonController@active',
@@ -679,6 +705,11 @@ Route::group([
         Route::post('/blueprints/prune', [
             'as' => 'mining-manager.moon.blueprints.prune',
             'uses' => 'MoonBlueprintController@prune',
+        ]);
+
+        Route::post('/blueprints/projection', [
+            'as' => 'mining-manager.moon.blueprints.projection',
+            'uses' => 'MoonBlueprintController@projection',
         ]);
 
         Route::delete('/blueprints/{id}', [
@@ -1186,6 +1217,24 @@ Route::group([
         Route::get('/tax-diagnostic', [
             'as' => 'mining-manager.diagnostic.tax-diagnostic',
             'uses' => 'DiagnosticController@taxDiagnostic',
+            'middleware' => 'can:mining-manager.admin',
+        ]);
+
+        Route::get('/tax-diagnostic/export', [
+            'as' => 'mining-manager.diagnostic.tax-diagnostic.export',
+            'uses' => 'DiagnosticController@taxDiagnosticExport',
+            'middleware' => 'can:mining-manager.admin',
+        ]);
+
+        Route::get('/tax-diagnostic/characters', [
+            'as' => 'mining-manager.diagnostic.tax-diagnostic.characters',
+            'uses' => 'DiagnosticController@taxDiagnosticCharacters',
+            'middleware' => 'can:mining-manager.admin',
+        ]);
+
+        Route::get('/tax-diagnostic/periods', [
+            'as' => 'mining-manager.diagnostic.tax-diagnostic.periods',
+            'uses' => 'DiagnosticController@taxDiagnosticPeriods',
             'middleware' => 'can:mining-manager.admin',
         ]);
 

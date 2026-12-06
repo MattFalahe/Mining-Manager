@@ -14,6 +14,7 @@ use MiningManager\Console\Commands\GenerateReportsCommand;
 use MiningManager\Console\Commands\VerifyWalletPaymentsCommand;
 use MiningManager\Console\Commands\SendTaxRemindersCommand;
 use MiningManager\Console\Commands\SendOutstandingDigestCommand;
+use MiningManager\Console\Commands\PluginHealthCommand;
 use MiningManager\Console\Commands\UpdateMoonExtractionsCommand;
 use MiningManager\Console\Commands\CheckExtractionArrivalsCommand;
 use MiningManager\Console\Commands\BackfillExtractionHistoryCommand;
@@ -104,22 +105,23 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
         // either MC or SM is missing — plugin still works standalone.
         $this->registerCrossPluginStructureAlerts();
 
+        // Mining and tax questions other plugins ask through Manager Core.
+        // Unlike the alerts above, they don't need Structure Manager.
+        $this->registerMiningQueryCapabilities();
+
         // Register MM's moon notification handler with Manager Core's ESI
         // fast-poll registry so `MoonminingExtractionStarted` is detected in
         // ~2 min instead of waiting on the corp moon-extraction endpoint's
         // ~30 min cache. Unconditional (queue workers must register it too);
         // no-ops when MC is absent or the operator forced SeAT-native. When
-        // active, CheckExtractionArrivalsCommand suppresses its own
-        // extraction_started pass to avoid double-firing.
+        // active, CheckExtractionArrivalsCommand's extraction_started pass
+        // only catches the starts fast-poll did not announce.
         \MiningManager\Integrations\MoonFastPollIntegration::registerHandler();
 
-        // Subscribe to MC's pricing.preference_changed event so an
-        // operator's change in MC's Pricing Preferences UI invalidates
-        // MM's local price cache immediately. Without this subscription,
-        // operator changes propagate only after MM's next scheduled
-        // cache cycle (up to 4h). Subscribed unconditionally when MC is
-        // installed — the handler short-circuits internally for events
-        // with plugin_key != 'mining-manager'.
+        // Follow Manager Core's pricing: a market the operator changes on
+        // its Pricing Preferences page, and each refresh of that market's
+        // prices. Subscribed whenever MC is installed; the handlers decide
+        // whether an event is for Mining Manager.
         $this->registerPricingPreferenceSubscription();
 
         // Idempotently re-register MM's pricing type subscriptions with
@@ -130,6 +132,12 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
         // absent, when the chosen provider isn't 'manager-core', or when
         // anything throws — the plugin continues to function standalone.
         $this->registerCrossPluginPricingSubscription();
+
+        // Tells Manager Core which build runs here, in every process. Guarded
+        // on Ecosystem itself, which a Manager Core older than 1.2.1 lacks.
+        if (class_exists(\ManagerCore\Ecosystem::class)) {
+            \ManagerCore\Ecosystem::announce('mining-manager');
+        }
 
         // Register commands
         if ($this->app->runningInConsole()) {
@@ -145,6 +153,7 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
                 VerifyWalletPaymentsCommand::class,
                 SendTaxRemindersCommand::class,
                 SendOutstandingDigestCommand::class,
+                PluginHealthCommand::class,
                 UpdateMoonExtractionsCommand::class,
                 CheckExtractionArrivalsCommand::class,
                 DetectJackpotsCommand::class,
@@ -377,78 +386,6 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
                 }
             );
 
-            // B4: expose 2 read-only query capabilities so other plugins
-            // (HR Manager, Pings, Buyback Manager, etc.) can ask MM for
-            // mining/tax data WITHOUT coupling to MM's DB schema. Returns
-            // small DTOs with stable field names so MM can refactor models
-            // without breaking consumers.
-
-            $bridge->registerCapability(
-                'mining-manager',
-                'mining.getCharacterTaxStatus',
-                function (int $characterId, ?string $period = null): ?array {
-                    try {
-                        $query = \MiningManager\Models\MiningTax::where('character_id', $characterId);
-                        if ($period !== null) {
-                            // Accept 'YYYY-MM' or 'YYYY-MM-DD' or any string Carbon can parse;
-                            // store by canonical first-of-month for the comparison.
-                            try {
-                                $monthDate = \Carbon\Carbon::parse($period)->startOfMonth()->toDateString();
-                                $query->whereDate('month', $monthDate);
-                            } catch (\Throwable $e) {
-                                $query->where('month', $period); // fallback to literal match
-                            }
-                        } else {
-                            $query->orderBy('period_end', 'desc');
-                        }
-                        $tax = $query->first();
-                        if (!$tax) {
-                            return null;
-                        }
-                        return [
-                            'character_id' => (int) $tax->character_id,
-                            'period'       => optional($tax->month)->toDateString(),
-                            'period_start' => optional($tax->period_start)->toDateString(),
-                            'period_end'   => optional($tax->period_end)->toDateString(),
-                            'amount_owed'  => (float) $tax->amount_owed,
-                            'amount_paid'  => (float) $tax->amount_paid,
-                            'status'       => $tax->status,
-                            'due_date'     => optional($tax->due_date)->toDateString(),
-                        ];
-                    } catch (\Throwable $e) {
-                        return null;
-                    }
-                }
-            );
-
-            $bridge->registerCapability(
-                'mining-manager',
-                'mining.getCharacterRecentMining',
-                function (int $characterId, int $daysBack = 30): array {
-                    try {
-                        $cutoff = now()->subDays(max(1, min(365, $daysBack)));
-                        $row = \MiningManager\Models\MiningLedger::where('character_id', $characterId)
-                            ->where('date', '>=', $cutoff->toDateString())
-                            ->selectRaw('SUM(quantity) as total_quantity, SUM(total_value) as total_isk_value, COUNT(DISTINCT date) as session_days')
-                            ->first();
-                        return [
-                            'character_id'    => $characterId,
-                            'days_back'       => (int) $daysBack,
-                            'since'           => $cutoff->toDateString(),
-                            'total_quantity'  => (int) ($row->total_quantity ?? 0),
-                            'total_isk_value' => (float) ($row->total_isk_value ?? 0),
-                            'session_days'    => (int) ($row->session_days ?? 0),
-                        ];
-                    } catch (\Throwable $e) {
-                        return [
-                            'character_id' => $characterId,
-                            'days_back'    => (int) $daysBack,
-                            'error'        => 'unavailable',
-                        ];
-                    }
-                }
-            );
-
             // Metenox drill cargo readout — exposed for cross-plugin use so
             // Structure Manager (or future consumers) can render the moon-ore
             // sitting in a Metenox's MoonMaterialBay on its structure detail
@@ -505,10 +442,142 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
     }
 
     /**
-     * Subscribe to MC's `pricing.preference_changed` event so an operator
-     * change in MC's Pricing Preferences UI invalidates MM's local price
-     * cache immediately, rather than waiting up to 4 hours for MM's next
-     * scheduled refresh cycle.
+     * Read-only questions other plugins can ask Mining Manager about a
+     * character's mining and tax, a player's moon mining, and each refinery's
+     * miners and chunk, answered as small arrays with stable field names so
+     * the tables behind them can change.
+     *
+     * They read only Mining Manager's own tables, so Manager Core is all they
+     * need.
+     *
+     * @return void
+     */
+    private function registerMiningQueryCapabilities()
+    {
+        if (!class_exists('ManagerCore\\Services\\PluginBridge')) {
+            return;
+        }
+
+        try {
+            $bridge = $this->app->make(\ManagerCore\Services\PluginBridge::class);
+
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getCharacterTaxStatus',
+                function (int $characterId, ?string $period = null): ?array {
+                    try {
+                        $query = \MiningManager\Models\MiningTax::where('character_id', $characterId);
+                        if ($period !== null) {
+                            // Accept 'YYYY-MM' or 'YYYY-MM-DD' or any string Carbon can parse;
+                            // store by canonical first-of-month for the comparison.
+                            try {
+                                $monthDate = \Carbon\Carbon::parse($period)->startOfMonth()->toDateString();
+                                $query->whereDate('month', $monthDate);
+                            } catch (\Throwable $e) {
+                                $query->where('month', $period); // fallback to literal match
+                            }
+                        } else {
+                            $query->orderBy('period_end', 'desc');
+                        }
+                        $tax = $query->first();
+                        if (!$tax) {
+                            return null;
+                        }
+                        return [
+                            'character_id' => (int) $tax->character_id,
+                            'period'       => optional($tax->month)->toDateString(),
+                            'period_start' => optional($tax->period_start)->toDateString(),
+                            'period_end'   => optional($tax->period_end)->toDateString(),
+                            'amount_owed'  => (float) $tax->amount_owed,
+                            'amount_paid'  => (float) $tax->amount_paid,
+                            // Owed less paid is wrong once part of a bill is waived.
+                            'outstanding'  => $tax->getRemainingBalance(),
+                            'status'       => $tax->status,
+                            'due_date'     => optional($tax->due_date)->toDateString(),
+                        ];
+                    } catch (\Throwable $e) {
+                        return null;
+                    }
+                }
+            );
+
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getCharacterRecentMining',
+                function (int $characterId, int $daysBack = 30): array {
+                    try {
+                        $cutoff = now()->subDays(max(1, min(365, $daysBack)));
+                        $row = \MiningManager\Models\MiningLedger::where('character_id', $characterId)
+                            ->where('date', '>=', $cutoff->toDateString())
+                            ->selectRaw('SUM(quantity) as total_quantity, SUM(total_value) as total_isk_value, COUNT(DISTINCT date) as session_days')
+                            ->first();
+                        return [
+                            'character_id'    => $characterId,
+                            'days_back'       => (int) $daysBack,
+                            'since'           => $cutoff->toDateString(),
+                            'total_quantity'  => (int) ($row->total_quantity ?? 0),
+                            'total_isk_value' => (float) ($row->total_isk_value ?? 0),
+                            'session_days'    => (int) ($row->session_days ?? 0),
+                        ];
+                    } catch (\Throwable $e) {
+                        return [
+                            'character_id' => $characterId,
+                            'days_back'    => (int) $daysBack,
+                            'error'        => 'unavailable',
+                        ];
+                    }
+                }
+            );
+
+            // Moon mining for one player: pass every character of theirs.
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getCharacterMoonMining',
+                function ($characterIds, int $daysBack = 30): array {
+                    try {
+                        return \MiningManager\Integrations\MoonQueries::characterMoonMining($characterIds, $daysBack);
+                    } catch (\Throwable $e) {
+                        return ['days_back' => $daysBack, 'error' => 'unavailable'];
+                    }
+                }
+            );
+
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getRefineryMiners',
+                function ($structureIds, int $daysBack = 30): array {
+                    try {
+                        return \MiningManager\Integrations\MoonQueries::refineryMiners($structureIds, $daysBack);
+                    } catch (\Throwable $e) {
+                        return ['days_back' => $daysBack, 'error' => 'unavailable'];
+                    }
+                }
+            );
+
+            $bridge->registerCapability(
+                'mining-manager',
+                'mining.getRefineryChunkState',
+                function ($structureIds): array {
+                    try {
+                        return \MiningManager\Integrations\MoonQueries::refineryChunkState($structureIds);
+                    } catch (\Throwable $e) {
+                        return ['error' => 'unavailable'];
+                    }
+                }
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning(
+                '[MM] Registering the mining query capabilities failed: ' . $e->getMessage()
+            );
+        }
+    }
+
+    /**
+     * Subscribe to MC's `pricing.preference_changed`, so a market the
+     * operator changes on MC's Pricing Preferences page is subscribed and
+     * fetched there at once, and to `pricing.market_refreshed`, so Mining
+     * Manager copies a market's prices as soon as MC has fetched them
+     * rather than at its own next scheduled refresh.
      *
      * Subscribed unconditionally when MC is installed — the
      * PricingPreferenceChangedHandler filters internally for events whose
@@ -556,8 +625,30 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
                 'pricing.preference_changed',
                 'pricing.preference_changed_handler',
                 [
-                    'queued' => false,    // Sync dispatch — single payload cache flush is fast
-                    'priority' => 5,      // Above default 0; cache flush should happen before any downstream listeners
+                    'queued' => false,    // Sync dispatch: it only re-points a subscription
+                    'priority' => 5,
+                ]
+            );
+
+            // Manager Core saying a market's prices are in. Queued, because
+            // the copy that follows can be a live fetch through Manager Core
+            // when a provider override is set, and that takes a while.
+            $bridge->registerCapability(
+                'mining-manager',
+                'pricing.market_refreshed_handler',
+                function (string $eventName, string $publisher, array $payload) {
+                    $this->app->make(\MiningManager\Services\Pricing\MarketRefreshedHandler::class)
+                        ->handle($eventName, $publisher, $payload);
+                }
+            );
+
+            $eventBus->subscribe(
+                'mining-manager',
+                'pricing.market_refreshed',
+                'pricing.market_refreshed_handler',
+                [
+                    'queued' => true,
+                    'timeout_seconds' => 300,
                 ]
             );
         } catch (\Throwable $e) {
@@ -697,7 +788,7 @@ class MiningManagerServiceProvider extends AbstractSeatPlugin
             // silently switch to 'sell'.
             try {
                 if (class_exists(\ManagerCore\Services\PluginBridge::class)) {
-                    $priceType = $pricingSettings['price_type'] ?? 'sell';
+                    $priceType = $pricingSettings['local_price_type'] ?? 'sell';
                     $bridge = $this->app->make(\ManagerCore\Services\PluginBridge::class);
                     $bridge->call(
                         'ManagerCore',

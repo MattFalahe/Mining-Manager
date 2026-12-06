@@ -2,6 +2,119 @@
 
 All notable changes to Mining Manager will be documented in this file.
 
+## [3.0.1] - 2026-12-06 - The Ecosystem Era: Eclipse, Fixes and Improvements
+
+**Backwards compatible.** Four additive migrations: 000043 adds who let a bill off, when and why to `mining_taxes`, 000044 how much of a bill was waived when only part of it was, 000045 a Plugin Health Report switch on `webhook_configurations`, off on every webhook, and 000046 the mining a day's tax figures leave out to `mining_ledger_daily_summaries`, empty for every day before the update. Nothing already stored changes. Manager Core is still optional. Where it is installed, 1.2.0 is the oldest release this one is tested with: on an older one `mining.tax_reopened` isn't sent and prices are copied on the scheduled refresh rather than when Manager Core says they are in.
+
+### Moon Extractions
+
+- Fixed: **a cancelled pull showed as still on its way.** All Extractions listed it as Extracting with its old arrival, Moon Analytics counted it, its page counted down, and Manager Core was told it went ready, unstable and expired. It shows as Cancelled now, with no countdown and no events, and is left off All Extractions and Moon Analytics, past months included. It stays in its moon's history.
+- **A pull replaced by a newer one is marked cancelled, notice or not.** With no character able to read the corporation's notifications, a cancelled pull stayed Extracting. Once a newer pull has been under way on the same refinery for an hour, the older one is marked cancelled and Extraction Cancelled goes out. Only pulls still on their way are touched.
+- Fixed: **the planner kept pointing at a pull nobody could start any more.** A pull has to be started in game at least 6 days before it is due. After that, Moon Not Rescheduled, Next Extraction Planned, Resend Next-Pull Notices and the `Not planned` badge still took it as the refinery's next pull. They name the next pull that can still happen now.
+- Fixed: **Realign and Ignore refused a pull cancelled in game and started again at another time.** The plan stayed matched to the cancelled extraction, so the Scheduling mismatches banner listed it while both buttons said there was nothing to settle, and Next Extraction Planned still named the old time as the next pull. A plan still ahead whose extraction was cancelled goes back to planned now, and matches the new pull or waits on the banner to be settled. An alert already sent for it is not sent again, a final pull stays final, and past plans are left as they were. An archived cancelled pull no longer counts as a real one either.
+- **The planner says when a page has expired.** Saving on a planner page older than your last sign-in, or left open past the session, said Could not save that or Save failed. It says the page has expired and needs a reload now.
+- **Missed pulls.** Four hours after a planned pull's last possible start with nothing seen in game, it is marked missed: red and struck through on the calendar, and it can't be moved. While its arrival is still ahead, a note on the planner lists it with the refinery's next planned pull and when to start that one, or the drill already running on another timer, and Next Extraction Planned says so once as Planned Pull Missed. The planner history records it. A pull that turns up in game after all is matched as usual, and a missed final pull no longer ends the refinery's plan. Pulls already past their arrival when you update are left as they were.
+- **The simulator's mined-share slider starts at the whole chunk.** It started at the moon's average share mined, so a moon nobody had mined well came out worse than it is. That average, or the corporation's when the moon has none, is shown under the slider now.
+- **Export our moons.** The Moon Compositions tab exports every moon the Moon Owner Corporation holds to Excel, PDF or CSV: where it is, the structure on it, its composition, and the refined value of a 30 and a 56 day extraction, without a yield rig and with one, and whether one is fitted. Where none is seen, the with-rig value assumes Tech I. Metenox drills can be included with their bay value, fuel and profit after fuel; the fuel needs Manager Core and Structure Manager 2.0.5 or newer. A moon nobody has scanned is listed with its values empty. Directors, admins and moon managers, and Allow Data Export switches it off.
+- **Moon value by timezone.** Settings > Features has a new switch, on from the update, and the corporation's timezones as windows of EVE time: EUTZ 14:00 to 22:00, USTZ 22:00 to 06:00 and AUTZ 06:00 to 14:00 to start with, up to eight, never overlapping. A pull counts in the timezone its chunk arrives in. Switched off, the figures show in one column. The timezones are kept as settings, so there is no migration.
+- **Value by timezone on the Moon Planner.** A card under the calendar adds up the pulls in the three months shown, planned, running or arrived, per timezone, week and day, with the ore and refined materials they come to. A planned pull is valued from its moon scan for the time it gets to run, with the refinery's yield rig, or from the refinery's last real chunk where the moon has no scan. A running or arrived pull carries its own chunk's value.
+- **Blueprint projections.** A Projection card on the Blueprints tab works out the pattern on screen, saved or not, over two to six cycles as you edit it: value, m³, ore and refined materials per cycle, weekday and timezone, and any pull left out and why. Applying a blueprint shows what at least two of its cycles are worth first.
+- **By Timezone on Moon Analytics.** What the real chunks were worth per timezone and how much of each was mined, by month, week or blueprint cycle, and per refinery the days between arrivals, idle days and ISK per day. A refinery counts once it has two arrivals. Moon managers, directors and admins.
+
+### Mining Ledger
+
+- Fixed: **Best Day on My Mining was one character's best day**, so with several characters it could come out below Daily Average. It adds each day up across the characters in view now. Reported by Kei Katsushika.
+- Fixed: **Top Miners, the dashboards and My Mining left out mining at other corporations' refineries** that no tax rule covers, so a player's month could come out lower there than on the Mining Ledger. From the update on, a day's summary keeps that mining beside its tax figures and those pages count it. Tax, bills, the exemption threshold and the minimum tax never read it, and days before the update stay as they were. Reported by Axel Odinson.
+- **My Performance.** A new Mining Ledger tab with Analytics' performance charts for your own characters, all of them or one, filtered by dates, source, ore type and corporation. Members can open it, and it never shows anyone else's characters.
+
+### Pricing
+
+- Fixed: **with Manager Core as the price provider, Buy Orders read the lowest buy order.** An item could be priced off a bid of 0.01 ISK, and Average came out halfway between that and the lowest sell order: at Jita on 7 November, Tritanium was 0.01 on Buy Orders where the highest bid was 4.05. Buy Orders reads the highest buy order now and Average the halfway point, through the Jita fallback and `mining-manager:cache-prices` too.
+- Fixed: **the Jita fallback through Manager Core priced Average at the lowest sell order**, and **an item with orders on one side only was priced on Average at half of that side** by Fuzzwork and `mining-manager:cache-prices`. Average is the halfway point now, or the side that has orders.
+- Fixed: **Janice never priced Amarr.** It was asked for market 1, The Forge, which it never answers, so Amarr prices came from the fallback price provider or the cache. It is asked for Amarr (115) now, as the price provider and as the fallback.
+- Fixed: **Fuzzwork priced each trade hub from its whole region**, so Sell Orders could be the cheapest order systems away from the hub. It is asked about the hub's station now (Jita 4-4, Amarr VIII, Dodixie IX Moon 20, Hek VIII Moon 12, Rens VI Moon 8), as the price provider and as the fallback, which it is by default. A home region that isn't a hub's is still priced across the region.
+- Fixed: **with Manager Core as the price provider, the price type set in Manager Core was ignored**, and Mining Manager's own hidden Price Type used instead. Manager Core's choice is used now, and a change there applies straight away.
+- Fixed: **`mining-manager:cache-prices` crashed in its own error handling** with `Class "MiningManager\Console\Commands\Log" not found`. It logs the warning and ends the sync as it was meant to.
+- Sell Orders through Manager Core and Janice at Jita have not changed. Prices are read this way from the update on, and nothing already priced or valued is worked out again.
+
+### Payments
+
+- **Waive a bill.** Mark as Paid was the only way to close a bill the corporation would not collect, and it recorded ISK that never reached the wallet. Waive, on a bill's page or for several bills at once on Tax Overview, lets the whole bill off with a reason and keeps who waived it, when and why. Whatever was paid on it moves to the member's balance, and the next wallet check pays their oldest open bill with it. A waived bill is let off like an exempted one: no reminders, never overdue, `mining.tax_written_off` to Manager Core, and left out of Corp Wallet Manager's tax compliance. The bill's page, Tax Overview, My Taxes and the director dashboard's tax chart show what was waived, and Tax Overview's status filter has Waived and Exempted. Change Status back to Unpaid undoes it. Admins only. Setting a bill to Exempted records who and when too.
+- **Waive part of a bill.** Waive takes 25%, 50% or 75% as well as all of it. The share is of the whole bill, so 50% of a 100M bill with 30M paid leaves 20M to pay, and anything paid beyond what is now due moves to the member's balance. While the bill is open the share can be raised, lowered or taken off. The bill is still collected: the invoice, reminders and the overdue notice ask for what is left and say what was waived, on Discord, Slack and EVE mail, and Manager Core hears `mining.tax_paid` when it is settled. Waived tax, whole or in part, shows on the bill, Tax Overview's Total Owed and Overdue, My Taxes' banner and Tax Trend, Mining Summary's Total Tax, the dashboards' income chart and tax banner. Reports, exports, Tax Trace, Tax Pipeline, the monthly statistics and the REST API count it as let off, with `waived_amount` on `/taxes` and `total_waived` in a character's summary. Admins only.
+- **A waived or exempted bill keeps what it was for.** Recalculating its period no longer works it out again and its mining is no longer re-priced, the same as for a bill with money on it.
+- **Exempting a bill gives back what was paid on it**, to the member's balance, as Waive does. A bill exempted before the update keeps what is on it.
+- **Mark as Paid says what it is for**: ISK that reached the moon owner's wallet by a route the wallet check can't see. Both Mark as Paid windows link to Waiving a bill in Help.
+- Fixed: **Tax Overview showed an exempted bill's due date in red** once it had passed, as if it were late.
+- Fixed: **Mark as Paid and reminders still treated an exempted bill as owed.** An exempted or waived bill turns both away now, singly and in bulk. If the money came in after all, set the bill back to Unpaid first.
+- Fixed: **Assign to invoice said "Could not assign this payment" though the payment had been applied.** It also wrote a payment code row called `MANUAL`, which can exist only once, so every assignment after an install's first ended in that error with the bill already credited. The row is no longer written; the payment's own record says who assigned it. A `MANUAL` row an install already has stays, and is no longer made live again when its payment is undone.
+- Fixed: **a payment quoting an exempted bill's code opened the bill again.** It goes to the member's other open bills now, oldest first, and the rest is held as credit. This applies to payments matched from the update on.
+- Fixed: **Change Status to Unpaid or Overdue left the money on the bill**, so a bill marked paid by mistake still showed as paid, went overdue and could not be closed. It takes off what was recorded by hand and makes the payment code live again, and wallet payments and held credit move to the member's balance for the next wallet check to pay their oldest open bill. Money credited before 2.0.4 has nothing to move and stays on the bill. The page says what came off and what moved. Bills changed before the update are left as they are.
+- Fixed: **Verify and `mining-manager:verify-payments` called a payment held as credit a failure.** Both say it was held now.
+- **Undo a payment assigned by hand.** Wallet Transactions on Wallet Verification has a Pending and an All switch. Under All, a payment assigned by hand has an Undo assignment button for directors and admins, which puts it back on the pending list and makes the bill's payment code live again. Credit already spent and payments from before 2.0.4 can't be undone.
+- Fixed: **a lock timeout or deadlock while claiming a wallet payment was logged as "already claimed".** It is logged as the error it is, and the payment is still tried again on the next pass.
+- Fixed: **a payment assigned or a bill changed by SeAT's built-in admin account was recorded as done by 0.** Its user id is recorded now.
+
+### Manager Core
+
+- Fixed: **a market changed on Manager Core's Pricing Preferences page took up to two refreshes to reach Mining Manager**, with fallback prices in between. Saving the change now subscribes the new market's types, asks Manager Core to fetch them straight away and drops the old market.
+- **Prices follow Manager Core's refresh.** Mining Manager copies its market's prices when `pricing.market_refreshed` says they are in, where it waited up to 4 hours for its own run. Without a Manager Core that publishes the topic nothing changes. `mining-manager:cache-prices --manager-core-only` runs that copy on its own.
+- Fixed: **a queue worker kept pricing at the market it started with.** Manager Core's market is asked for again after a minute.
+- **`mining.tax_reopened`** announces a paid or let-off bill that is open again, set back to Unpaid or Overdue, a payment undone or more owed, with the status it had. It needs a Manager Core that knows the topic.
+- Fixed: **a part-paid bill passing its due date was never announced.** It sends `mining.tax_overdue` once, with `part_paid` set, for due dates passed from the update on.
+- **Three new bridge queries**, for HR Manager and Structure Manager to build on: `mining.getCharacterMoonMining` (a player's moons, refineries, chunks, mining days and ISK over a number of days), `mining.getRefineryMiners` (characters and players per refinery, a main and their alts counted once) and `mining.getRefineryChunkState` (none, drilling, ready or unstable, with its times and the share mined). They read Mining Manager's own tables when asked and store nothing. No plugin asks them yet.
+- **`mining.invoice_sent` carries `sent_at`**: when a webhook took the invoice, or empty when none did. It still goes out for every invoice, and its other fields are unchanged.
+- `mining.tax_paid`, `mining.tax_overdue` and `mining.tax_written_off` carry a key per change rather than per bill, so a bill paid again after reopening isn't dropped as a repeat.
+- Fixed: **`mining.tax_created` went out before the bill was saved**, so a plugin listening for it, HR Manager for one, could hear of a bill that was then rolled back. It goes out once the bill is committed, still ahead of the `mining.tax_paid` for a bill paid off by credit as it is raised.
+- Fixed: **`mining.getCharacterTaxStatus` and `mining.getCharacterRecentMining` were only offered with Structure Manager installed.** They are registered whenever Manager Core is.
+- **Mining Manager announces itself to Manager Core.** With Manager Core 1.2.1 or newer, its Diagnostics shows the installed version and when it last checked in, and its Watchdog warns if Mining Manager stops loading or a link to it breaks.
+
+### Notifications
+
+- **Plugin Health Report.** A new alert in the Plugin Health group, off on every webhook until you tick it. Once a day `mining-manager:plugin-health` looks for alerts switched on but reaching no webhook, alerts that need Manager Core or Structure Manager while one is not installed, and webhooks whose last delivery failed. The list goes to every webhook that takes it when it changes and weekly while anything is left, with one all-clear once it empties, and webhook URLs are taken out of any error it quotes. Diagnostics shows it under System Validation, and `mining-manager:plugin-health --show` prints it.
+- Fixed: **a moon or planner alert counted as sent whatever Discord answered.** Moon Ready, Moon Chunk Unstable, Extraction Started, Next Extraction Planned, Schedule Mismatch, Moon Not Rescheduled, Moons Need Planning and the start reminders had one attempt. One every channel refuses is tried again after 5, 15 and 30 minutes, then hourly while it still applies.
+- Fixed: **an alert whose webhook was switched off counted as sent.** It waits until a webhook bound to it is switched on again, within the same limits. An alert type switched off, or bound to no webhook, still counts as said.
+- Fixed: **Next Extraction Planned could go out ahead of the Moon Ready it follows, or not at all.** It goes once Moon Ready has, whichever check announced the arrival, for arrivals from the update on.
+- Fixed: **an Extraction Started alert from Manager Core's fast-poll was lost when no channel took it.** The plugin's own check runs behind fast-poll now and sends any start fast-poll left no record of, from 15 minutes after it started.
+- Fixed: **switching Extraction Started from Fast (Manager Core) to SeAT-native could announce recent starts a second time.** The check reads fast-poll's record in either mode.
+- Fixed: **Discord role names went into the role picker as HTML**, so a name holding markup ran in the browser of whoever opened the picker. Anyone with Manage Roles on the linked Discord server could do that. Names show as plain text now.
+- Fixed: **narrowing the role picker to one source hid the roles both sources have**, and its counts came out low.
+
+### Reports
+
+- Fixed: **reports counted an exempted bill as unpaid**, on the report, its PDF and Discord post and in the collection rate. Waived is a line of its own now, left out of what is outstanding and of the rate, and the tax records export shows a let-off bill with nothing left to pay. Reports generated before the update keep their figures.
+- Fixed: **reports counted characters where Analytics counts players.** A report's miner count and top miners, the Miner Statistics export and the mining summary on Diagnostics count each player once, under their main. Reports already generated keep their figures.
+
+### Pages
+
+- Fixed: **eight dialogs could open behind the page's dimmed backdrop**: Investigate and Resolve on Theft Detection, New Schedule, Send to Discord, Generate Code and the webhook dialog. They open on top of the page now.
+- Fixed: **Help's search only looked in the section that was open.** It searches every section.
+- Fixed: **Tax Overview's selection bar read "2 :count items selected".**
+- Fixed: **on a phone, info boxes showed their icon and no text**, on the Dashboard, My Mining, the ledger, tax, event, moon and theft pages, Help and the Extraction Simulator. The icon sits above the text now.
+- Fixed: **the Extraction Simulator's four quick stats were squeezed** on a laptop. They sit two to a row.
+- Fixed: **small print in My Taxes' banners was grey on colour** and all but unreadable. A note in a banner on My Taxes and Tax Overview takes the banner's own text colour.
+- **Plugins & Ecosystem in Help** lists the plugins Mining Manager works with, Manager Core as crucial and Structure Manager, SeAT Broadcast and SeAT Connector as optional, and whether this server has each. Under Key Features, each feature that needs another plugin has a box of its own: red while a crucial plugin is missing, yellow while only an optional one is.
+
+### REST API
+
+- Fixed: **the status filters didn't know every status.** `/taxes` takes `partial` and `exempted` (`exempt` still works and means `exempted`), `/events` takes `awaiting_approval`, `declined` and `held`, and `/extractions` takes `fractured` and `cancelled`.
+- `/metrics` has `partial`, what is left to pay on part-paid bills, and a character's summary has `outstanding`, everything still owed.
+
+### Diagnostics
+
+- Fixed: **Tax Pipeline's collection rate counted exempted bills as unpaid.** Step 2 lists waived and exempted bills and leaves them out of the rate.
+- Fixed: **the Valuation Test could call an ore unknown and untaxed that the ledger taxes**, abyssal and Triglavian ore among them. It sorts ore the way the ledger and the tax run do.
+- Fixed: **Notification Testing couldn't preview the theft notifications on a custom URL**, failing with "Undefined variable $webhook". They build and send now.
+- Fixed: **Tax Trace and Tax Pipeline could check the month after the one picked** near the end of a month: on the 31st, picking September checked October. Both read from the 1st of the month picked now.
+- **Tax Trace follows one bill**, picked from the character's bills or by its ID or payment code, over exactly the days it was billed for. A character can be found by name, a trace can be one of the account's tax periods, each character's share of the tax is shown, and Download CSV saves the whole trace. A waived or exempted bill shows what was let off, when, by whom and why.
+
+### Commands
+
+- Fixed: **`mining-manager:diagnose-affiliation` told you to run `composer update`** to update SeAT, the wrong way to update a Docker install, which fails outright on Composer 2.11. It points at SeAT's own upgrade steps.
+
+### Tests
+
+- Prices from Manager Core and Fuzzwork against Jita's order book of 7 November, the market Janice and Fuzzwork are asked about at each hub, and what Help's Plugins & Ecosystem shows for each set of installed plugins.
+
 ## [3.0.0] - 2026-11-07 - The Ecosystem Era: Eclipse
 
 **Forward-only.** On update, migration 000038 keeps a copy of every settings row in a new table, `mining_manager_settings_archive`, and moves your settings into tax profiles; 000039 then clears the rows nothing reads any more. Nobody has to set the plugin up again. Going back to 2.x means rolling both migrations back, which puts every row back from that copy.

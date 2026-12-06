@@ -9,6 +9,7 @@ return [
     // Navigation Items
     'overview' => 'Overview',
     'getting_started' => 'Getting Started',
+    'plugins' => 'Plugins & Ecosystem',
     'dashboard' => 'Dashboard',
     'tax_system' => 'Tax System',
     'mining_events' => 'Mining Events',
@@ -48,8 +49,6 @@ return [
     'welcome_desc' => 'Your comprehensive mining management and tax collection system for EVE Online corporations using SeAT.',
 
     // Overview Section - What is
-    'what_is_mining_manager' => 'What is Mining Manager?',
-    'what_is_mining_manager_desc' => 'Mining Manager is a comprehensive SeAT plugin designed to help EVE Online corporations track mining activities, calculate and collect taxes, organize mining events, monitor moon extractions, detect unauthorized mining, and provide detailed analytics on mining performance.',
     'key_benefits' => 'Key Benefits',
     'key_benefits_desc' => 'Automated tax calculation, wallet payment verification, moon extraction tracking, theft detection, Discord/Slack notifications, and comprehensive analytics.',
 
@@ -135,7 +134,7 @@ return [
     'tax_step_1_title' => '1. Mining Data is Fetched',
     'tax_step_1_desc' => 'The process-ledger command runs every 30 minutes and fetches mining data from ESI corporation mining observers. Each entry records the character, ore type, quantity, date, and solar system.',
     'tax_step_2_title' => '2. Prices are Applied',
-    'tax_step_2_desc' => 'The update-ledger-prices command runs daily at 1:00 AM and applies current market prices to each mining entry. Prices come from your configured price provider (SeAT, Fuzzwork, Janice, or Manager Core) using the selected price type (sell, buy, or average) from your chosen market hub region. If a price is not available on your configured market, the system falls back to Jita prices automatically. If the provider stops answering altogether, the fallback price provider set under Settings > Pricing prices instead, and when that cannot help either the cached prices are kept as they are.',
+    'tax_step_2_desc' => 'The update-ledger-prices command runs daily at 1:00 AM and applies current market prices to each mining entry. Prices come from your configured price provider (SeAT, Fuzzwork, Janice, or Manager Core) using the selected price type (sell, buy, or average) from your chosen market hub. If a price is not available on your configured market, the system falls back to Jita prices automatically. If the provider stops answering altogether, the fallback price provider set under Settings > Pricing prices instead, and when that cannot help either the cached prices are kept as they are.',
     'tax_step_3_title' => '3. Daily Summaries are Generated',
     'tax_step_3_desc' => 'The update-daily-summaries command (1:30 AM) creates per-character, per-day summaries containing: total ISK value, per-ore breakdown with tax rates, event modifiers, and estimated tax. Each day is taxed by the profile of the corporation the pilot was in that day, as the profile is set now, so a changed rate shows the next time the day is built. A day already billed keeps the tax it was billed.',
     'tax_step_4_title' => '4. Month is Finalized',
@@ -184,7 +183,7 @@ return [
     'admin_controls_title' => 'Admin Tax Management',
     'admin_controls_desc' => 'Administrators have additional controls on the Tax Overview and Tax Details pages:',
     'admin_control_delete' => 'Delete — Remove a tax record entirely. Useful for incorrectly created records. A bill with any payment recorded against it cannot be deleted.',
-    'admin_control_mark_paid' => 'Mark as Paid — Manually mark a tax as paid with optional notes (e.g., "Paid via contract" or "Waived"). This also marks any active tax codes as "used" to prevent the wallet verification from double-processing.',
+    'admin_control_mark_paid' => 'Mark as Paid — Manually mark a tax as paid with optional notes (e.g., "Paid via contract"). This also marks any active tax codes as "used" to prevent the wallet verification from double-processing. To let all or part of a bill off, use Waive instead.',
     'admin_control_status' => 'Change Status — Change a tax record\'s status (unpaid, paid, overdue, waived). Changing to "paid" also marks tax codes as used.',
 
     // Daily Summaries as Source of Truth
@@ -299,7 +298,9 @@ return [
     'assign_payment_effect_3' => 'Whatever is still left once they have no open invoices is held as credit against that character and comes off their next invoice automatically. Held credit is listed on the Wallet Verification page.',
     'assign_payment_effect_4' => 'The transfer is claimed, so it disappears from the pending list and can never be credited twice.',
     'assign_payment_effect_5' => 'A payment record is written against every invoice it touched. The invoice detail page shows the full list under Payments received.',
-    'assign_payment_vs_mark_paid' => 'Assign to invoice versus Mark as Paid: Mark as Paid settles the invoice but has no connection to the ISK that arrived, so the transfer keeps sitting in the pending queue and you have to dismiss it separately. Assign to invoice ties the two together. Use Mark as Paid for payments that never went through the wallet at all, such as a contract or a waiver.',
+    'assign_payment_undo' => 'Undo assignment, beside a payment assigned by hand in Wallet Transactions with the list switched to All, takes it off again and puts it back on the pending list, for directors and admins. A bill it had closed opens again with its payment code live. Credit the member has already spent can\'t be undone.',
+    'new_badge' => 'NEW in v3.0.1',
+    'assign_payment_vs_mark_paid' => 'Assign to invoice versus Mark as Paid: Mark as Paid settles the invoice but has no connection to the ISK that arrived, so the transfer keeps sitting in the pending queue and you have to dismiss it separately. Assign to invoice ties the two together. Use Mark as Paid for payments that never went through the wallet at all, such as a contract. To let all or part of a bill off, use Waive.',
 
     // Verification cutover
     'verification_cutover' => 'The Verification Cutover',
@@ -479,6 +480,7 @@ return [
     'moon_analytics_per_extraction' => 'Per-Extraction Analysis - Detailed view of individual extractions showing pool composition, mining activity, unique miners, and ISK values.',
     'moon_analytics_rigs' => 'Moon Rigs - A cog marks refineries with moon rigs fitted now, and the chunks that were pulled with them. Hover it to see which rigs and what they did to each chunk.',
     'moon_analytics_popularity' => 'Ore Popularity - Track which ores are most frequently mined across all moon extractions.',
+    'moon_analytics_by_timezone' => 'By Timezone - What the real chunks were worth per timezone and how much of each was mined, by month, week or blueprint cycle, and per refinery the real days between arrivals, the days its drill sat idle and ISK per day over them. A refinery counts once it has had two arrivals.',
 
     'exporting_data' => 'Exporting Data',
     'exporting_desc' => 'Reports can be exported for further analysis or sharing with your leadership team.',
@@ -806,7 +808,7 @@ return [
     'webhook_cat_reports' => 'Reports',
     'webhook_cat_reports_events' => 'Report Generated (when a scheduled report completes)',
     'webhook_cat_health' => 'Plugin Health',
-    'webhook_cat_health_events' => 'Price Provider Trouble (price refreshes started failing, the fallback provider took over or stopped answering, or they work again), Moon Scan Missing (moons your refineries drill with no scan in SeAT, valued from the game\'s notices until they are scanned; once per new reason, and daily as well if you switch that on)',
+    'webhook_cat_health_events' => 'Price Provider Trouble (price refreshes started failing, the fallback provider took over or stopped answering, or they work again), Moon Scan Missing (moons your refineries drill with no scan in SeAT, valued from the game\'s notices until they are scanned; once per new reason, and daily as well if you switch that on), Plugin Health Report (alerts switched on but reaching nobody, alerts waiting on a plugin that is not installed, and webhooks refusing messages; sent when that list changes and weekly while anything is left, to every webhook that takes it whatever its corporation, never by EVE mail)',
 
     'webhook_role_ping_title' => 'Discord Role Pinging',
     'webhook_role_ping_desc' => 'Role pinging is configured per notification type on the Notifications tab. Each notification type has its own "Ping Role" toggle and "Role ID" field, allowing you to ping different roles for different events (e.g., @officers for theft alerts, @miners for event announcements). Personal tax notifications (reminder, invoice, overdue) can optionally ping individual Discord users via seat-connector instead of a role. The "Show ISK Amount" toggle controls whether tax amounts are visible in notifications — disable this for privacy if the notification channel is public.',
@@ -820,10 +822,10 @@ return [
     'open_diagnostics' => 'Open Diagnostics',
 
     'tax_trace_title' => 'Tax Trace',
-    'tax_trace_desc' => 'Enter a character ID and month to get a comprehensive tax diagnostic. The trace shows four sections:',
+    'tax_trace_desc' => 'Pick one bill, by choosing it from a character\'s bills or by its ID or payment code, and the trace covers exactly the days that bill was billed for. Or pick a character, by name or ID, and one of the tax periods their account is billed on, or a calendar month. Download CSV saves the trace as a file. The trace shows four sections:',
 
     'tax_trace_section_1' => 'Character & Account Info',
-    'tax_trace_section_1_desc' => 'Shows the character, their corporation, main account (which SeAT user they belong to), all alt characters under that account, and the month\'s bills with their status, amount, due date and tax code.',
+    'tax_trace_section_1_desc' => 'Shows the character, their corporation, main account (which SeAT user they belong to), all alt characters under that account, the bills over those days with their status, amount, due date, tax code, the tax profile that billed them and what was billed per character, and each character\'s share of the stored and rebuilt tax.',
 
     'tax_trace_section_2' => 'Stored Daily Summaries',
     'tax_trace_section_2_desc' => 'Shows the actual data the system used to calculate the tax bill. Each day is expandable and shows every ore type with its quantity, unit price, total value, tax rate, event modifier, effective rate, and estimated tax. Warnings flag issues like zero prices or missing data.',

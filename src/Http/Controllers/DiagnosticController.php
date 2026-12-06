@@ -2,6 +2,7 @@
 
 namespace MiningManager\Http\Controllers;
 
+use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\Request;
 use Seat\Web\Http\Controllers\Controller;
 use Illuminate\Support\Facades\DB;
@@ -20,8 +21,11 @@ use MiningManager\Services\Notification\NotificationService;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Http;
 use MiningManager\Services\OreClassifier;
+use MiningManager\Services\Character\CharacterNames;
 use MiningManager\Services\Diagnostic\TaxTraceDays;
+use MiningManager\Services\Diagnostic\TaxTraceTargets;
 use MiningManager\Services\Diagnostic\TestDataLeftovers;
+use MiningManager\Services\Tax\TaxPeriodHelper;
 
 class DiagnosticController extends Controller
 {
@@ -146,6 +150,10 @@ class DiagnosticController extends Controller
         // read-only, tolerant-of-missing-schema contract as the Metenox set.
         $plannerValidation = $this->buildMoonPlannerValidation();
 
+        // System Validation: the Plugin Health report and what it would say
+        // now. The only place a finding shows when no webhook takes it.
+        $healthValidation = $this->buildPluginHealthValidation();
+
         return view('mining-manager::diagnostic.index', compact(
             'testDataCounts',
             'webhooks',
@@ -153,8 +161,88 @@ class DiagnosticController extends Controller
             'notificationSettings',
             'taxPingsOn',
             'metenoxValidation',
-            'plannerValidation'
+            'plannerValidation',
+            'healthValidation'
         ));
+    }
+
+    /**
+     * The Plugin Health report for the System Validation tab: whether it can
+     * be sent, and each finding it would carry now. Same shape as
+     * buildMetenoxCargoValidation().
+     */
+    private function buildPluginHealthValidation(): array
+    {
+        $checks = [];
+
+        try {
+            $hasColumn = \Schema::hasColumn('webhook_configurations', 'notify_plugin_health');
+            $checks[] = [
+                'label'   => 'Migration 000045: notify_plugin_health column',
+                'status'  => $hasColumn ? 'ok' : 'fail',
+                'message' => $hasColumn
+                    ? 'webhook_configurations.notify_plugin_health present.'
+                    : 'Column missing. Run migrations. No webhook can take the Plugin Health report until it exists.',
+            ];
+
+            $cronExists = DB::table('schedules')->where('command', 'mining-manager:plugin-health')->exists();
+            $checks[] = [
+                'label'   => 'Scheduler: mining-manager:plugin-health registered',
+                'status'  => $cronExists ? 'ok' : 'warn',
+                'message' => $cronExists
+                    ? 'Checked daily. Sent when the list changes, and weekly while anything is outstanding.'
+                    : 'Not in the schedules table, so the report is never sent on its own. Restarting the container seeds it.',
+            ];
+
+            $notifications = app(NotificationService::class);
+            $health = app(\MiningManager\Services\Notification\PluginHealth::class);
+            $bound = $hasColumn && $notifications->reachesAnyone(NotificationService::TYPE_PLUGIN_HEALTH);
+            $lastSent = $this->settingsService->getSettingForCorporation(\MiningManager\Services\Notification\PluginHealth::SENT_KEY, null, null);
+            $checks[] = [
+                'label'   => 'Delivery: a webhook takes the report',
+                'status'  => $bound ? 'ok' : 'warn',
+                'message' => $bound
+                    ? ($lastSent ? 'Last sent ' . \Carbon\Carbon::parse($lastSent)->diffForHumans() . '.' : 'Not sent yet: nothing has been outstanding since it was bound.')
+                    : 'No webhook takes it, so the findings below are only shown here. Tick Plugin Health Report on a webhook in Settings, Webhooks.',
+            ];
+
+            $findings = $hasColumn ? $health->findings() : [];
+            foreach ($findings as $finding) {
+                $checks[] = [
+                    'label'   => 'Finding: ' . $finding['title'],
+                    'status'  => 'warn',
+                    'message' => $finding['detail'] . (!empty($finding['action']) ? ' Where: ' . $finding['action'] . '.' : ''),
+                ];
+            }
+
+            if ($hasColumn && $findings === []) {
+                $checks[] = [
+                    'label'   => 'Findings',
+                    'status'  => 'ok',
+                    'message' => 'Nothing outstanding: every alert that is switched on reaches somebody, and no webhook is refusing messages.',
+                ];
+            }
+        } catch (\Throwable $e) {
+            $checks[] = [
+                'label'   => 'Plugin Health check',
+                'status'  => 'warn',
+                'message' => 'Could not run: ' . $e->getMessage(),
+            ];
+        }
+
+        $hasFailure = collect($checks)->contains('status', 'fail');
+        $hasWarning = collect($checks)->contains('status', 'warn');
+        $overall = $hasFailure ? 'fail' : ($hasWarning ? 'warn' : 'ok');
+
+        return [
+            'checks'  => $checks,
+            'overall' => $overall,
+            'summary' => $hasFailure
+                ? 'The Plugin Health report cannot be bound until migrations have run.'
+                : ($hasWarning
+                    ? 'Something here needs a look. The rows below say what, and where to fix it.'
+                    : 'The report is bound and has nothing to report.'),
+        ];
     }
 
     /**
@@ -424,7 +512,8 @@ class DiagnosticController extends Controller
 
         // Moons with extractions but no scan in SeAT. Their chunks are valued
         // from the game's notices, but only once the first notice is in, and
-        // the simulator, Find Moons and the quality ratings need the scan.
+        // the simulator, Find Moons, the quality ratings and the moon export
+        // need the scan.
         try {
             $unscanned = DB::table('moon_extractions as e')
                 ->leftJoin('universe_moon_contents as c', 'c.moon_id', '=', 'e.moon_id')
@@ -446,7 +535,7 @@ class DiagnosticController extends Controller
                 'message' => $unscanned
                     ? count($unscanned) . ' moon(s) with extractions have no scan in SeAT: ' . implode(', ', $listed)
                         . (count($unscanned) > 10 ? ' and ' . (count($unscanned) - 10) . ' more' : '')
-                        . ". Their chunks are valued from the game's notices once the first one is in, but the simulator, Find Moons and the quality ratings need the scan. Add the moon's probe scan to SeAT. Moon Scan Missing, in the webhooks' Plugin Health group, says when another one turns up."
+                        . ". Their chunks are valued from the game's notices once the first one is in, but the simulator, Find Moons, the quality ratings and the moon export need the scan. Add the moon's probe scan to SeAT. Moon Scan Missing, in the webhooks' Plugin Health group, says when another one turns up."
                     : 'Every moon with an extraction has a scan in SeAT.',
             ];
         } catch (\Throwable $e) {
@@ -497,7 +586,7 @@ class DiagnosticController extends Controller
                         ? 'No Athanor or Tatara on file for the Moon Owner Corporation.'
                         : "{$seen} of " . count($ids) . " refineries' fittings visible to SeAT, {$rigged} with a moon rig."
                             . ($blind > 0
-                                ? " For the other {$blind}, SeAT cannot see the assets (a Director token with the corporation assets scope is needed): their mining windows still come from each chunk's own timer, but an Athanor's yield rig is not known."
+                                ? " For the other {$blind}, SeAT cannot see the assets (a Director token with the corporation assets scope is needed): their mining windows still come from each chunk's own timer, but an Athanor's yield rig is not known, and the moon export assumes a Tech I one."
                                 : ''),
                 ];
 
@@ -513,6 +602,53 @@ class DiagnosticController extends Controller
                     'label'   => 'Moon rigs on the Moon Owner Corporation\'s refineries',
                     'status'  => 'warn',
                     'message' => 'Could not read the moon rigs: ' . $e->getMessage(),
+                ];
+            }
+
+            // What Export our moons can place and value. A Metenox, and a
+            // refinery that has never pulled, is placed on its moon from its
+            // own row in the corporation assets, so one SeAT cannot see there
+            // comes out with no moon at all.
+            try {
+                $export = app(\MiningManager\Services\Moon\MoonExport::class)->build(true);
+                $rows = collect($export['rows']);
+                $nameOf = fn ($row) => $row['structure'] . ($row['moon_name'] ? " ({$row['moon_name']})" : '');
+                $unplaced = $rows->whereNull('moon_id');
+                $unscanned = $rows->whereNotNull('moon_id')->where('scanned', false);
+                $list = function ($found) use ($nameOf) {
+                    $names = $found->map($nameOf)->values();
+
+                    return $names->take(10)->implode(', ') . ($names->count() > 10 ? ' and ' . ($names->count() - 10) . ' more' : '');
+                };
+                $fuel = match ($export['fuel']['status'] ?? null) {
+                    'priced' => 'Metenox fuel is priced by Structure Manager.',
+                    'disabled' => 'Metenox fuel and profit are left empty: Economics is switched off in Structure Manager.',
+                    'unpriced' => 'Metenox fuel and profit are left empty: Structure Manager has no price for the fuel yet.',
+                    default => 'Metenox fuel and profit are left empty: they need Manager Core and Structure Manager 2.0.5 or newer.',
+                };
+
+                $checks[] = [
+                    'label'   => 'Moon export: structures placed on their moons',
+                    'status'  => $unplaced->isNotEmpty() ? 'warn' : 'ok',
+                    'message' => $rows->isEmpty()
+                        ? 'No refinery with a moon drill and no Metenox drill on file for the Moon Owner Corporation, so the export has nothing to list.'
+                        : $rows->where('kind', 'refinery')->count() . ' refineries and ' . $rows->where('kind', 'metenox')->count()
+                            . ' Metenox drills, ' . ($rows->count() - $unplaced->count()) . ' placed on a moon and '
+                            . $rows->where('scanned', true)->count() . ' of those scanned.'
+                            . ($unplaced->isNotEmpty()
+                                ? ' No moon found for: ' . $list($unplaced) . '. SeAT\'s copy of the corporation assets does not place them (that needs a Director token with the corporation assets scope), or none is within '
+                                    . number_format(\MiningManager\Services\Moon\MoonExport::MOON_MATCH_METRES / 1000) . ' km of a moon; the export lists them as Moon not known.'
+                                : '')
+                            . ($unscanned->isNotEmpty()
+                                ? ' Not scanned, so listed with no composition or values: ' . $list($unscanned) . '.'
+                                : '')
+                            . ($rows->where('kind', 'metenox')->isNotEmpty() ? ' ' . $fuel : ''),
+                ];
+            } catch (\Throwable $e) {
+                $checks[] = [
+                    'label'   => 'Moon export: structures placed on their moons',
+                    'status'  => 'warn',
+                    'message' => 'Could not work out the moon export: ' . $e->getMessage(),
                 ];
             }
         }
@@ -1838,9 +1974,10 @@ class DiagnosticController extends Controller
     }
 
     /**
-     * Tax Calculation Trace
-     * Tax Trace — comprehensive diagnostic showing stored daily summaries,
-     * live recalculation, account/bill info, and mismatch detection.
+     * Tax Trace: how one account's tax was worked out over one bill's period,
+     * one of the periods the account is billed on, or a calendar month. The
+     * stored daily summaries, the same days built again now, the bills, and
+     * whatever does not add up.
      *
      * @param Request $request
      * @return \Illuminate\Http\JsonResponse
@@ -1848,297 +1985,592 @@ class DiagnosticController extends Controller
     public function taxDiagnostic(Request $request)
     {
         try {
-            $characterId = (int) $request->input('character_id');
-            $month = $request->input('month', Carbon::now()->subMonth()->format('Y-m'));
-
-            if (!$characterId) {
-                return response()->json([
-                    'success' => false,
-                    'error' => 'character_id is required'
-                ], 400);
-            }
-
-            // Parse month
-            $monthStart = Carbon::createFromFormat('Y-m', $month)->startOfMonth();
-            $monthEnd = $monthStart->copy()->endOfMonth();
-
-            // ================================================================
-            // SECTION 1: Character & Account Info
-            // ================================================================
-            $character = DB::table('character_infos')
-                ->where('character_id', $characterId)
-                ->first();
-
-            if (!$character) {
-                $hasMiningData = DB::table('mining_ledger')
-                    ->where('character_id', $characterId)
-                    ->exists();
-
-                if (!$hasMiningData) {
-                    return response()->json([
-                        'success' => false,
-                        'error' => "Character {$characterId} not found in SeAT and has no mining data"
-                    ], 404);
-                }
-            }
-
-            $characterName = $character->name ?? "Character {$characterId} (not in SeAT)";
-
-            // Corporation
-            $affiliation = DB::table('character_affiliations')
-                ->where('character_id', $characterId)
-                ->first();
-            $corporationId = $affiliation->corporation_id ?? null;
-            $corporationName = $corporationId
-                ? DB::table('corporation_infos')->where('corporation_id', $corporationId)->value('name')
-                : null;
-
-            // Main account mapping: character -> refresh_tokens -> users -> main_character_id
-            $accountInfo = $this->resolveAccountInfo($characterId);
-
-            // Every bill for the month, two on a twice-monthly period. Bills go
-            // to the account's main character.
-            $billCharacterId = $accountInfo['main_character_id'] ?? $characterId;
-            $taxBillData = MiningTax::where('character_id', $billCharacterId)
-                ->whereYear('month', $monthStart->year)
-                ->whereMonth('month', $monthStart->month)
-                ->orderByRaw('COALESCE(period_start, month)')
-                ->get()
-                ->map(function (MiningTax $bill) {
-                    $taxCode = $bill->taxCodes()->latest()->first();
-                    $start = Carbon::parse($bill->period_start ?? $bill->month);
-                    $end = $bill->period_end ? Carbon::parse($bill->period_end) : $start->copy()->endOfMonth();
-
-                    return [
-                        'id' => $bill->id,
-                        'character_id' => $bill->character_id,
-                        'amount_owed' => (float) $bill->amount_owed,
-                        'amount_paid' => (float) $bill->amount_paid,
-                        'status' => $bill->status,
-                        'due_date' => $bill->due_date ? $bill->due_date->format('Y-m-d') : null,
-                        'paid_at' => $bill->paid_at ? $bill->paid_at->format('Y-m-d H:i') : null,
-                        'tax_code' => $taxCode ? $taxCode->code : null,
-                        'period_type' => $bill->period_type ?? 'monthly',
-                        'period_start' => $start->toDateString(),
-                        'period_end' => $end->toDateString(),
-                    ];
-                })
-                ->values()
-                ->all();
-
-            // ================================================================
-            // SECTION 2: Daily Summaries (Stored Data)
-            // Include all alts in the group so accumulated tax traces show the full picture
-            // ================================================================
-            $allCharIds = $accountInfo['all_character_ids'] ?? [$characterId];
-
-            $dailySummaries = MiningLedgerDailySummary::whereIn('character_id', $allCharIds)
-                ->whereBetween('date', [$monthStart->format('Y-m-d'), $monthEnd->format('Y-m-d')])
-                ->orderBy('date')
-                ->get();
-
-            $storedDays = [];
-            $storedTotalValue = 0;
-            $storedTotalTax = 0;
-            $storedTotalQuantity = 0;
-            $storedWarnings = [];
-            $traceDays = app(TaxTraceDays::class);
-
-            foreach ($dailySummaries as $summary) {
-                $oreEntries = $summary->ore_types ?? [];
-                $dayWarnings = [];
-                $taxedBy = $traceDays->taxedBy((int) $summary->character_id, $summary->date);
-
-                // Check for issues in ore entries
-                foreach ($oreEntries as &$ore) {
-                    $warnings = [];
-                    if (($ore['unit_price'] ?? 0) == 0 && ($ore['quantity'] ?? 0) > 0) {
-                        $warnings[] = 'Zero price — pricing may have failed';
-                    }
-                    // A zero rate is usually the tax selector doing its job. An
-                    // install that only taxes corp moon ore rates everything else
-                    // at nothing, moon ore from somebody else's moon is rated at
-                    // nothing under that same rule, and mining that arrives after
-                    // its period was invoiced is left untaxed on purpose. Warning
-                    // on all of those buried the one case worth reading.
-                    if ($this->taxedCategoryCameOutAtZero($ore, $taxedBy['selector'])) {
-                        $warnings[] = 'This category is taxed and has a rate, but this ore came out at 0%. Expected on moon ore from another corporation\'s moon, or on mining that reached the ledger after its period was invoiced.';
-                    }
-                    $ore['warnings'] = $warnings;
-                    if (!empty($warnings)) {
-                        $dayWarnings = array_merge($dayWarnings, $warnings);
-                    }
-                }
-                unset($ore);
-
-                $dayValue = (float) $summary->total_value;
-                $dayTax = (float) $summary->total_tax;
-
-                $storedTotalValue += $dayValue;
-                $storedTotalTax += $dayTax;
-                $storedTotalQuantity += (float) $summary->total_quantity;
-
-                $storedDays[] = [
-                    'date' => $summary->date->format('Y-m-d'),
-                    'character_id' => (int) $summary->character_id,
-                    'taxed_by' => $taxedBy['label'],
-                    'total_quantity' => (float) $summary->total_quantity,
-                    'total_value' => $dayValue,
-                    'total_tax' => $dayTax,
-                    'moon_ore_value' => (float) $summary->moon_ore_value,
-                    'regular_ore_value' => (float) $summary->regular_ore_value,
-                    'ice_value' => (float) $summary->ice_value,
-                    'gas_value' => (float) $summary->gas_value,
-                    'is_finalized' => $summary->is_finalized,
-                    'ore_count' => count($oreEntries),
-                    'ores' => $oreEntries,
-                    'warnings' => $dayWarnings,
-                ];
-
-                if (!empty($dayWarnings)) {
-                    $storedWarnings[] = [
-                        'date' => $summary->date->format('Y-m-d'),
-                        'issues' => $dayWarnings,
-                    ];
-                }
-            }
-
-            // ================================================================
-            // SECTION 3: The same days built again now, by the code that builds
-            // them for billing, without saving
-            // ================================================================
-            $rebuilt = $traceDays->rebuild($allCharIds, $monthStart, $monthEnd, $dailySummaries);
-
-            // ================================================================
-            // SECTION 4: Mismatch Detection
-            // ================================================================
-            $mismatches = [];
-
-            $changed = array_values(array_filter($rebuilt['days'], fn (array $day) => $day['stored'] && abs($day['difference']) > 1));
-            if ($changed) {
-                $changedBy = array_sum(array_column($changed, 'difference'));
-                $raised = count(array_filter($changed, fn (array $day) => $day['difference'] > 0));
-                $verb = $raised === count($changed) ? 'raise' : ($raised === 0 ? 'lower' : 'change');
-                $dates = array_values(array_unique(array_column($changed, 'date')));
-                $mismatches[] = [
-                    'type' => 'stored_vs_rebuilt',
-                    'severity' => abs($changedBy) > 1000000 ? 'high' : 'medium',
-                    'message' => sprintf(
-                        'Building the daily summaries again now would %s the tax on %d %s by %s ISK in total (%s). Something they are built from has changed since: settings, mining that arrived late, or the prices on the ledger.',
-                        $verb,
-                        count($changed),
-                        count($changed) === 1 ? 'day' : 'days',
-                        number_format($verb === 'change' ? $changedBy : abs($changedBy), 2),
-                        implode(', ', array_slice($dates, 0, 5)) . (count($dates) > 5 ? ' and ' . (count($dates) - 5) . ' more' : '')
-                    ),
-                ];
-            }
-
-            // Each bill against the summaries of its own period, for every
-            // character of the account.
-            foreach ($taxBillData as $bill) {
-                $accountStoredTax = (float) MiningLedgerDailySummary::whereIn('character_id', $allCharIds)
-                    ->whereBetween('date', [$bill['period_start'], $bill['period_end']])
-                    ->sum('total_tax');
-
-                $billDiff = abs($accountStoredTax - $bill['amount_owed']);
-                if ($billDiff > 1) {
-                    $mismatches[] = [
-                        'type' => 'summary_vs_bill',
-                        'severity' => $billDiff > 1000000 ? 'high' : 'medium',
-                        'message' => sprintf(
-                            'The daily summaries for %s to %s add up to %s ISK across %d %s, and the bill for that period is %s ISK, %s ISK apart. The exemption threshold or the minimum bill can account for it.',
-                            $bill['period_start'],
-                            $bill['period_end'],
-                            number_format($accountStoredTax, 2),
-                            count($allCharIds),
-                            count($allCharIds) === 1 ? 'character' : 'characters',
-                            number_format($bill['amount_owed'], 2),
-                            number_format($billDiff, 2)
-                        ),
-                    ];
-                }
-            }
-
-            $missingSummaryDates = array_values(array_unique(array_column(array_filter($rebuilt['days'], fn (array $day) => !$day['stored']), 'date')));
-            if (!empty($missingSummaryDates)) {
-                $mismatches[] = [
-                    'type' => 'missing_summaries',
-                    'severity' => 'high',
-                    'message' => sprintf(
-                        'The ledger has mining on %d %s with no daily summary: %s. mining-manager:update-daily-summaries --month=%s builds them.',
-                        count($missingSummaryDates),
-                        count($missingSummaryDates) === 1 ? 'day' : 'days',
-                        implode(', ', array_slice($missingSummaryDates, 0, 5)) . (count($missingSummaryDates) > 5 ? ' and ' . (count($missingSummaryDates) - 5) . ' more' : ''),
-                        $month
-                    ),
-                ];
-            }
-
-            // Check for zero-priced ores
-            $zeroPricedCount = 0;
-            foreach ($storedDays as $day) {
-                foreach ($day['ores'] as $ore) {
-                    if (($ore['unit_price'] ?? 0) == 0 && ($ore['quantity'] ?? 0) > 0) {
-                        $zeroPricedCount++;
-                    }
-                }
-            }
-            if ($zeroPricedCount > 0) {
-                $mismatches[] = [
-                    'type' => 'zero_prices',
-                    'severity' => 'medium',
-                    'message' => sprintf(
-                        '%d ore entries in daily summaries have zero unit price — pricing provider may have failed for these items',
-                        $zeroPricedCount
-                    ),
-                ];
-            }
-
-            return response()->json([
-                'success' => true,
-
-                // Section 1: Character & Account
-                'character' => [
-                    'id' => $characterId,
-                    'name' => $characterName,
-                    'corporation_id' => $corporationId,
-                    'corporation_name' => $corporationName ?? 'Not known yet',
-                ],
-                'account' => $accountInfo,
-                'tax_bills' => $taxBillData,
-
-                // Section 2: Stored Daily Summaries
-                'period' => [
-                    'month' => $month,
-                    'start' => $monthStart->format('Y-m-d'),
-                    'end' => $monthEnd->format('Y-m-d'),
-                ],
-                'stored_summaries' => [
-                    'days' => $storedDays,
-                    'totals' => [
-                        'total_quantity' => round($storedTotalQuantity, 2),
-                        'total_value' => round($storedTotalValue, 2),
-                        'total_tax' => round($storedTotalTax, 2),
-                        'effective_rate' => $storedTotalValue > 0 ? round(($storedTotalTax / $storedTotalValue) * 100, 2) : 0,
-                        'days_with_data' => count($storedDays),
-                    ],
-                    'warnings' => $storedWarnings,
-                ],
-
-                // Section 3: The same days built again now
-                'rebuilt' => $rebuilt,
-
-                // Section 4: Mismatches
-                'mismatches' => $mismatches,
-            ]);
-
+            return response()->json(['success' => true] + $this->taxTrace($request));
+        } catch (HttpResponseException $e) {
+            return $e->getResponse();
         } catch (\Exception $e) {
             Log::error('Tax diagnostic failed', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
             return response()->json([
                 'success' => false,
                 'error' => $e->getMessage()
             ], 500);
+        }
+    }
+
+    /**
+     * The same trace as a CSV file, to keep or to send on.
+     */
+    public function taxDiagnosticExport(Request $request)
+    {
+        try {
+            $trace = $this->taxTrace($request);
+        } catch (HttpResponseException $e) {
+            return $e->getResponse();
+        } catch (\Exception $e) {
+            Log::error('Tax trace download failed', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage()
+            ], 500);
+        }
+
+        $filename = sprintf(
+            'tax-trace-%s-%s-to-%s.csv',
+            $trace['scope']['by'] === 'bill' ? 'bill-' . $trace['scope']['bill_id'] : $trace['character']['id'],
+            $trace['period']['start'],
+            $trace['period']['end']
+        );
+
+        return response()->streamDownload(function () use ($trace) {
+            $out = fopen('php://output', 'w');
+            foreach ($this->taxTraceRows($trace) as $row) {
+                // No escape character: plain RFC 4180 quoting, and PHP 8.4
+                // deprecates leaving it to the default.
+                fputcsv($out, $row, ',', '"', '');
+            }
+            fclose($out);
+        }, $filename, [
+            'Content-Type' => 'text/csv',
+        ]);
+    }
+
+    /**
+     * Characters to trace whose name holds the text, or the character with
+     * that id.
+     */
+    public function taxDiagnosticCharacters(Request $request)
+    {
+        try {
+            return response()->json([
+                'success' => true,
+                'characters' => app(TaxTraceTargets::class)->findCharacters((string) $request->input('q', '')),
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Tax trace character search failed', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage(),
+                'characters' => [],
+            ], 500);
+        }
+    }
+
+    /**
+     * A character's account's bills and the periods it is billed on, to
+     * trace one of.
+     */
+    public function taxDiagnosticPeriods(Request $request)
+    {
+        try {
+            $characterId = (int) $request->input('character_id');
+            if ($characterId <= 0) {
+                return response()->json(['success' => false, 'error' => 'Pick a character first.'], 400);
+            }
+
+            $targets = app(TaxTraceTargets::class);
+            $account = $this->resolveAccountInfo($characterId);
+            $bills = $targets->bills($account['all_character_ids']);
+
+            return response()->json([
+                'success' => true,
+                'character_id' => $characterId,
+                'bills' => array_map(fn (array $bill) => array_diff_key($bill, ['notes' => true]), $bills),
+                'periods' => $targets->periods($characterId, $bills),
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Tax trace periods failed', ['error' => $e->getMessage(), 'trace' => $e->getTraceAsString()]);
+            return response()->json([
+                'success' => false,
+                'error' => $e->getMessage()
+            ], 500);
+        }
+    }
+
+    /**
+     * Stop a trace that cannot run, with why. When a name matched several
+     * characters, they come back to pick from.
+     */
+    private function refuseTrace(string $error, int $status = 400, array $matches = []): never
+    {
+        throw new HttpResponseException(response()->json([
+            'success' => false,
+            'error' => $error,
+            'matches' => $matches,
+        ], $status));
+    }
+
+    /**
+     * A day as YYYY-MM-DD, or null when it is not one.
+     */
+    private function traceDay($value): ?Carbon
+    {
+        if (!is_string($value) || !preg_match('/^(\d{4})-(\d{2})-(\d{2})$/', $value, $parts)
+            || !checkdate((int) $parts[2], (int) $parts[3], (int) $parts[1])) {
+            return null;
+        }
+
+        return Carbon::parse($value)->startOfDay();
+    }
+
+    /**
+     * Everything a Tax Trace shows, for the page and for the download.
+     *
+     * Traced by bill, the bill decides the account and the days: exactly the
+     * period it was billed for. Otherwise a character, by id or by name, and
+     * a period it is billed on, or a calendar month.
+     */
+    private function taxTrace(Request $request): array
+    {
+        $targets = app(TaxTraceTargets::class);
+        $names = app(CharacterNames::class);
+        $bill = null;
+
+        $billAsked = trim((string) $request->input('bill', ''));
+        if ($billAsked !== '') {
+            $bill = $targets->findBill($billAsked);
+            if (!$bill) {
+                $this->refuseTrace("No bill has the id or payment code {$billAsked}.", 404);
+            }
+            $characterId = (int) $bill->character_id;
+        } else {
+            $resolved = $targets->resolveCharacter($request->input('character_id'), $request->input('character'));
+            if ($resolved['character_id'] === null) {
+                $status = $resolved['matches'] ? 422 : (trim((string) $request->input('character', '')) === '' ? 400 : 404);
+                $this->refuseTrace($resolved['error'], $status, $resolved['matches']);
+            }
+            $characterId = $resolved['character_id'];
+        }
+
+        if ($bill) {
+            $by = 'bill';
+            $from = Carbon::parse($bill->period_start ?? $bill->month)->startOfDay();
+            $to = $bill->period_end ? Carbon::parse($bill->period_end)->startOfDay() : $from->copy()->endOfMonth()->startOfDay();
+        } elseif ($request->filled('period_start') || $request->filled('period_end')) {
+            $by = 'period';
+            $from = $this->traceDay($request->input('period_start'));
+            $to = $this->traceDay($request->input('period_end'));
+
+            // No bill period is longer than a month. A legacy week can run
+            // across two months, so the month is not checked.
+            if (!$from || !$to || $to->lt($from) || $from->diffInDays($to) > 30) {
+                $this->refuseTrace('A tax period is its first and last day as YYYY-MM-DD, a month apart at most.');
+            }
+        } else {
+            $by = 'month';
+            $month = (string) $request->input('month', Carbon::now()->subMonthNoOverflow()->format('Y-m'));
+            if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
+                $this->refuseTrace('The month is YYYY-MM.');
+            }
+
+            // From the 1st: a year and month alone take today's day, and on
+            // the 31st that runs a 30 day month into the next.
+            $from = Carbon::parse($month . '-01')->startOfDay();
+            $to = $from->copy()->endOfMonth()->startOfDay();
+        }
+
+        // ================================================================
+        // SECTION 1: Character & Account Info
+        // ================================================================
+        $character = DB::table('character_infos')
+            ->where('character_id', $characterId)
+            ->first();
+
+        if (!$character && !$bill) {
+            $hasMiningData = DB::table('mining_ledger')
+                ->where('character_id', $characterId)
+                ->exists();
+
+            if (!$hasMiningData) {
+                $this->refuseTrace("Character {$characterId} not found in SeAT and has no mining data", 404);
+            }
+        }
+
+        $characterName = $character->name ?? $names->nameOrId($characterId);
+
+        // Corporation
+        $affiliation = DB::table('character_affiliations')
+            ->where('character_id', $characterId)
+            ->first();
+        $corporationId = $affiliation->corporation_id ?? null;
+        $corporationName = $corporationId
+            ? DB::table('corporation_infos')->where('corporation_id', $corporationId)->value('name')
+            : null;
+
+        // Main account mapping: character -> refresh_tokens -> users -> main_character_id
+        $accountInfo = $this->resolveAccountInfo($characterId);
+        $allCharIds = $accountInfo['all_character_ids'] ?? [$characterId];
+
+        // The bill traced, or every bill of the account over these days: two
+        // in a month billed twice. Deleted bills are shown as deleted.
+        if ($bill) {
+            $taxBillData = $targets->describeBills([$bill]);
+        } else {
+            $taxBillData = array_reverse(array_values(array_filter(
+                $targets->bills($allCharIds),
+                fn (array $accountBill) => $accountBill['period_start'] <= $to->toDateString() && $accountBill['period_end'] >= $from->toDateString()
+            )));
+        }
+
+        // ================================================================
+        // SECTION 2: Daily Summaries (Stored Data)
+        // Include all alts in the group so accumulated tax traces show the full picture
+        // ================================================================
+        $dailySummaries = MiningLedgerDailySummary::whereIn('character_id', $allCharIds)
+            ->whereBetween('date', [$from->format('Y-m-d'), $to->format('Y-m-d')])
+            ->orderBy('date')
+            ->get();
+
+        $storedDays = [];
+        $storedTotalValue = 0;
+        $storedTotalTax = 0;
+        $storedTotalQuantity = 0;
+        $storedWarnings = [];
+        $traceDays = app(TaxTraceDays::class);
+
+        foreach ($dailySummaries as $summary) {
+            $oreEntries = $summary->ore_types ?? [];
+            $dayWarnings = [];
+            $taxedBy = $traceDays->taxedBy((int) $summary->character_id, $summary->date);
+
+            // Check for issues in ore entries
+            foreach ($oreEntries as &$ore) {
+                $warnings = [];
+                if (($ore['unit_price'] ?? 0) == 0 && ($ore['quantity'] ?? 0) > 0) {
+                    $warnings[] = 'Zero price — pricing may have failed';
+                }
+                // A zero rate is usually the tax selector doing its job. An
+                // install that only taxes corp moon ore rates everything else
+                // at nothing, moon ore from somebody else's moon is rated at
+                // nothing under that same rule, and mining that arrives after
+                // its period was invoiced is left untaxed on purpose. Warning
+                // on all of those buried the one case worth reading.
+                if ($this->taxedCategoryCameOutAtZero($ore, $taxedBy['selector'])) {
+                    $warnings[] = 'This category is taxed and has a rate, but this ore came out at 0%. Expected on moon ore from another corporation\'s moon, or on mining that reached the ledger after its period was invoiced.';
+                }
+                $ore['warnings'] = $warnings;
+                if (!empty($warnings)) {
+                    $dayWarnings = array_merge($dayWarnings, $warnings);
+                }
+            }
+            unset($ore);
+
+            $dayValue = (float) $summary->total_value;
+            $dayTax = (float) $summary->total_tax;
+
+            $storedTotalValue += $dayValue;
+            $storedTotalTax += $dayTax;
+            $storedTotalQuantity += (float) $summary->total_quantity;
+
+            $storedDays[] = [
+                'date' => $summary->date->format('Y-m-d'),
+                'character_id' => (int) $summary->character_id,
+                'taxed_by' => $taxedBy['label'],
+                'total_quantity' => (float) $summary->total_quantity,
+                'total_value' => $dayValue,
+                'total_tax' => $dayTax,
+                'moon_ore_value' => (float) $summary->moon_ore_value,
+                'regular_ore_value' => (float) $summary->regular_ore_value,
+                'ice_value' => (float) $summary->ice_value,
+                'gas_value' => (float) $summary->gas_value,
+                'is_finalized' => $summary->is_finalized,
+                'ore_count' => count($oreEntries),
+                'ores' => $oreEntries,
+                'warnings' => $dayWarnings,
+            ];
+
+            if (!empty($dayWarnings)) {
+                $storedWarnings[] = [
+                    'date' => $summary->date->format('Y-m-d'),
+                    'issues' => $dayWarnings,
+                ];
+            }
+        }
+
+        // ================================================================
+        // SECTION 3: The same days built again now, by the code that builds
+        // them for billing, without saving
+        // ================================================================
+        $rebuilt = $traceDays->rebuild($allCharIds, $from, $to, $dailySummaries);
+
+        // ================================================================
+        // SECTION 4: Mismatch Detection
+        // ================================================================
+        $mismatches = [];
+
+        $changed = array_values(array_filter($rebuilt['days'], fn (array $day) => $day['stored'] && abs($day['difference']) > 1));
+        if ($changed) {
+            $changedBy = array_sum(array_column($changed, 'difference'));
+            $raised = count(array_filter($changed, fn (array $day) => $day['difference'] > 0));
+            $verb = $raised === count($changed) ? 'raise' : ($raised === 0 ? 'lower' : 'change');
+            $dates = array_values(array_unique(array_column($changed, 'date')));
+            $mismatches[] = [
+                'type' => 'stored_vs_rebuilt',
+                'severity' => abs($changedBy) > 1000000 ? 'high' : 'medium',
+                'message' => sprintf(
+                    'Building the daily summaries again now would %s the tax on %d %s by %s ISK in total (%s). Something they are built from has changed since: settings, mining that arrived late, or the prices on the ledger.',
+                    $verb,
+                    count($changed),
+                    count($changed) === 1 ? 'day' : 'days',
+                    number_format($verb === 'change' ? $changedBy : abs($changedBy), 2),
+                    implode(', ', array_slice($dates, 0, 5)) . (count($dates) > 5 ? ' and ' . (count($dates) - 5) . ' more' : '')
+                ),
+            ];
+        }
+
+        // Each bill against the summaries of its own period, for every
+        // character of the account. A deleted bill bills nobody.
+        foreach ($taxBillData as $shownBill) {
+            if ($shownBill['deleted']) {
+                continue;
+            }
+
+            $accountStoredTax = (float) MiningLedgerDailySummary::whereIn('character_id', $allCharIds)
+                ->whereBetween('date', [$shownBill['period_start'], $shownBill['period_end']])
+                ->sum('total_tax');
+
+            $billDiff = abs($accountStoredTax - $shownBill['amount_owed']);
+            if ($billDiff > 1) {
+                $mismatches[] = [
+                    'type' => 'summary_vs_bill',
+                    'severity' => $billDiff > 1000000 ? 'high' : 'medium',
+                    'message' => sprintf(
+                        'The daily summaries for %s to %s add up to %s ISK across %d %s, and the bill for that period is %s ISK, %s ISK apart. The exemption threshold or the minimum bill can account for it.',
+                        $shownBill['period_start'],
+                        $shownBill['period_end'],
+                        number_format($accountStoredTax, 2),
+                        count($allCharIds),
+                        count($allCharIds) === 1 ? 'character' : 'characters',
+                        number_format($shownBill['amount_owed'], 2),
+                        number_format($billDiff, 2)
+                    ),
+                ];
+            }
+        }
+
+        $missingSummaryDates = array_values(array_unique(array_column(array_filter($rebuilt['days'], fn (array $day) => !$day['stored']), 'date')));
+        if (!empty($missingSummaryDates)) {
+            $missingMonths = array_values(array_unique(array_map(fn (string $date) => substr($date, 0, 7), $missingSummaryDates)));
+            $mismatches[] = [
+                'type' => 'missing_summaries',
+                'severity' => 'high',
+                'message' => sprintf(
+                    'The ledger has mining on %d %s with no daily summary: %s. %s %s them.',
+                    count($missingSummaryDates),
+                    count($missingSummaryDates) === 1 ? 'day' : 'days',
+                    implode(', ', array_slice($missingSummaryDates, 0, 5)) . (count($missingSummaryDates) > 5 ? ' and ' . (count($missingSummaryDates) - 5) . ' more' : ''),
+                    implode(' and ', array_map(fn (string $month) => "mining-manager:update-daily-summaries --month={$month}", $missingMonths)),
+                    count($missingMonths) === 1 ? 'builds' : 'build'
+                ),
+            ];
+        }
+
+        // Check for zero-priced ores
+        $zeroPricedCount = 0;
+        foreach ($storedDays as $day) {
+            foreach ($day['ores'] as $ore) {
+                if (($ore['unit_price'] ?? 0) == 0 && ($ore['quantity'] ?? 0) > 0) {
+                    $zeroPricedCount++;
+                }
+            }
+        }
+        if ($zeroPricedCount > 0) {
+            $mismatches[] = [
+                'type' => 'zero_prices',
+                'severity' => 'medium',
+                'message' => sprintf(
+                    '%d ore entries in daily summaries have zero unit price — pricing provider may have failed for these items',
+                    $zeroPricedCount
+                ),
+            ];
+        }
+
+        // Each character's share of these days, stored and built again: what
+        // a bill adds up before the exemption threshold and the minimum.
+        $byCharacter = [];
+        foreach ($rebuilt['days'] as $day) {
+            $id = $day['character_id'];
+            $byCharacter[$id] ??= ['character_id' => $id, 'days' => 0, 'stored_value' => 0.0, 'stored_tax' => 0.0, 'rebuilt_value' => 0.0, 'rebuilt_tax' => 0.0];
+            $byCharacter[$id]['days']++;
+            $byCharacter[$id]['stored_value'] += (float) $day['stored_value'];
+            $byCharacter[$id]['stored_tax'] += (float) $day['stored_tax'];
+            $byCharacter[$id]['rebuilt_value'] += (float) $day['rebuilt_value'];
+            $byCharacter[$id]['rebuilt_tax'] += (float) $day['rebuilt_tax'];
+        }
+        usort($byCharacter, fn (array $a, array $b) => $b['stored_tax'] <=> $a['stored_tax'] ?: $a['character_id'] <=> $b['character_id']);
+        $byCharacter = array_map(fn (array $row) => array_map(fn ($value) => is_float($value) ? round($value, 2) : $value, $row), $byCharacter);
+
+        $nameIds = array_merge($allCharIds, array_column($byCharacter, 'character_id'), array_column($taxBillData, 'character_id'));
+        $traceNames = array_map(fn (array $info) => $names->nameOrId($info['character_id']), $names->many($nameIds));
+        $traceNames[$characterId] = $characterName;
+
+        if ($by === 'bill') {
+            $query = ['bill' => (string) $bill->id];
+        } elseif ($by === 'period') {
+            $query = ['character_id' => (string) $characterId, 'period_start' => $from->toDateString(), 'period_end' => $to->toDateString()];
+        } else {
+            $query = ['character_id' => (string) $characterId, 'month' => $from->format('Y-m')];
+        }
+
+        $wholeMonth = $from->day === 1 && $to->isSameDay($from->copy()->endOfMonth());
+
+        return [
+            // How the trace was asked for, and the query that asks for it
+            // again, for the download.
+            'scope' => [
+                'by' => $by,
+                'bill_id' => $bill ? $bill->id : null,
+                'query' => $query,
+            ],
+
+            // Section 1: Character & Account
+            'character' => [
+                'id' => $characterId,
+                'name' => $characterName,
+                'corporation_id' => $corporationId,
+                'corporation_name' => $corporationName ?? 'Not known yet',
+            ],
+            'account' => $accountInfo,
+            'names' => $traceNames,
+            'tax_bills' => $taxBillData,
+            'by_character' => $byCharacter,
+
+            // Section 2: Stored Daily Summaries
+            'period' => [
+                'month' => $from->format('Y-m'),
+                'start' => $from->format('Y-m-d'),
+                'end' => $to->format('Y-m-d'),
+                'label' => app(TaxPeriodHelper::class)->formatPeriod($from, $to, $wholeMonth ? 'monthly' : 'weekly'),
+            ],
+            'stored_summaries' => [
+                'days' => $storedDays,
+                'totals' => [
+                    'total_quantity' => round($storedTotalQuantity, 2),
+                    'total_value' => round($storedTotalValue, 2),
+                    'total_tax' => round($storedTotalTax, 2),
+                    'effective_rate' => $storedTotalValue > 0 ? round(($storedTotalTax / $storedTotalValue) * 100, 2) : 0,
+                    'days_with_data' => count($storedDays),
+                ],
+                'warnings' => $storedWarnings,
+            ],
+
+            // Section 3: The same days built again now
+            'rebuilt' => $rebuilt,
+
+            // Section 4: Mismatches
+            'mismatches' => $mismatches,
+        ];
+    }
+
+    /**
+     * A trace as the rows of its CSV file: what was traced and its bills,
+     * then each character's share, the days, the ores, and the issues found.
+     * Amounts are plain numbers so a spreadsheet can add them up.
+     *
+     * @return \Generator<int, array>
+     */
+    private function taxTraceRows(array $trace): \Generator
+    {
+        // A cell a spreadsheet would read as a formula is kept as text.
+        $row = fn (array $cells) => array_map(
+            fn ($cell) => is_string($cell) && $cell !== '' && !is_numeric($cell) && strpos('=+-@', $cell[0]) !== false ? "'" . $cell : $cell,
+            $cells
+        );
+        $name = fn ($id) => $trace['names'][$id] ?? 'Character ' . $id;
+        $yes = fn ($value) => $value ? 'yes' : 'no';
+        $by = ['bill' => 'Bill', 'period' => 'Tax period', 'month' => 'Calendar month'][$trace['scope']['by']];
+        $account = $trace['account'];
+
+        yield $row(['Mining Manager tax trace']);
+        yield $row(['Traced at (UTC)', Carbon::now('UTC')->format('Y-m-d H:i')]);
+        yield $row(['Traced by', $by]);
+        yield $row(['Period', $trace['period']['label'], $trace['period']['start'], $trace['period']['end']]);
+        yield $row(['Character', $trace['character']['name'], $trace['character']['id']]);
+        yield $row(['Corporation', $trace['character']['corporation_name']]);
+        if (!empty($account['main_character_id'])) {
+            yield $row(['Main character', $name($account['main_character_id']), $account['main_character_id']]);
+        }
+        yield $row(['Characters on the account', count($account['all_character_ids'] ?? [])]);
+        yield [];
+
+        yield $row(['Bills']);
+        yield $row(['Bill', 'Payment code', 'Billed to', 'Billed to ID', 'Period', 'Period type', 'From', 'To', 'Billed by', 'Amount owed', 'Amount paid', 'Let off', 'Status', 'Deleted', 'Due', 'Paid at', 'Calculated at', 'Triggered by', 'Let off at', 'Let off by', 'Reason let off', 'Notes']);
+        foreach ($trace['tax_bills'] as $bill) {
+            yield $row([
+                $bill['id'], $bill['tax_code'], $name($bill['character_id']), $bill['character_id'], $bill['period_label'], $bill['period_type'],
+                $bill['period_start'], $bill['period_end'], $bill['billed_by'], $bill['amount_owed'], $bill['amount_paid'], $bill['written_off'], $bill['status'],
+                $yes($bill['deleted']), $bill['due_date'], $bill['paid_at'], $bill['calculated_at'], $bill['triggered_by'],
+                $bill['written_off_at'], $bill['written_off_by'], $bill['written_off_reason'], trim((string) $bill['notes']),
+            ]);
+        }
+        if (!$trace['tax_bills']) {
+            yield $row(['No bill covers these days.']);
+        }
+        yield [];
+
+        yield $row(['By character, before the exemption threshold and the minimum']);
+        yield $row(['Character ID', 'Character', 'Days', 'Stored value', 'Stored tax', 'Rebuilt value', 'Rebuilt tax']);
+        $totals = ['days' => 0, 'stored_value' => 0.0, 'stored_tax' => 0.0, 'rebuilt_value' => 0.0, 'rebuilt_tax' => 0.0];
+        foreach ($trace['by_character'] as $share) {
+            yield $row([$share['character_id'], $name($share['character_id']), $share['days'], $share['stored_value'], $share['stored_tax'], $share['rebuilt_value'], $share['rebuilt_tax']]);
+            foreach ($totals as $key => $total) {
+                $totals[$key] = $total + $share[$key];
+            }
+        }
+        yield $row(['', 'Total', $totals['days'], round($totals['stored_value'], 2), round($totals['stored_tax'], 2), round($totals['rebuilt_value'], 2), round($totals['rebuilt_tax'], 2)]);
+        yield [];
+
+        $finalized = [];
+        foreach ($trace['stored_summaries']['days'] as $day) {
+            $finalized[$day['character_id'] . '|' . $day['date']] = $day['is_finalized'];
+        }
+
+        yield $row(['Days']);
+        yield $row(['Date', 'Character ID', 'Character', 'Taxed by', 'Stored', 'Finalized', 'Stored value', 'Stored tax', 'Rebuilt value', 'Rebuilt tax', 'Difference']);
+        foreach ($trace['rebuilt']['days'] as $day) {
+            yield $row([
+                $day['date'], $day['character_id'], $name($day['character_id']), $day['taxed_by'], $yes($day['stored']),
+                $day['stored'] ? $yes($finalized[$day['character_id'] . '|' . $day['date']] ?? false) : '',
+                $day['stored_value'], $day['stored_tax'], $day['rebuilt_value'], $day['rebuilt_tax'], $day['difference'],
+            ]);
+        }
+        yield [];
+
+        $oreHeader = ['Date', 'Character ID', 'Character', 'Type ID', 'Ore', 'Category', 'Moon rarity', 'Mined at', 'Quantity', 'Unit price', 'Value', 'Tax rate %', 'Event modifier %', 'Effective rate %', 'Tax', 'Taxable'];
+        $oreRow = fn (array $day, array $ore) => [
+            $day['date'], $day['character_id'], $name($day['character_id']), $ore['type_id'] ?? null, $ore['ore_name'] ?? null,
+            $ore['category'] ?? null, $ore['moon_rarity'] ?? null, $ore['source'] ?? null, $ore['quantity'] ?? null, $ore['unit_price'] ?? null,
+            $ore['total_value'] ?? null, $ore['tax_rate'] ?? null, $ore['event_modifier'] ?? null, $ore['effective_rate'] ?? null,
+            $ore['estimated_tax'] ?? null, $yes($ore['is_taxable'] ?? false),
+        ];
+
+        yield $row(['Ores, as stored']);
+        yield $row(array_merge($oreHeader, ['Warnings']));
+        foreach ($trace['stored_summaries']['days'] as $day) {
+            foreach ($day['ores'] as $ore) {
+                yield $row(array_merge($oreRow($day, $ore), [implode(' ', $ore['warnings'] ?? [])]));
+            }
+        }
+
+        $changed = array_filter($trace['rebuilt']['days'], fn (array $day) => abs($day['difference']) > 1);
+        if ($changed) {
+            yield [];
+            yield $row(['Ores, built again now, on the days that differ']);
+            yield $row($oreHeader);
+            foreach ($changed as $day) {
+                foreach ($day['ores'] as $ore) {
+                    yield $row($oreRow($day, $ore));
+                }
+            }
+        }
+        yield [];
+
+        yield $row(['Issues']);
+        yield $row(['Severity', 'Message']);
+        foreach ($trace['mismatches'] as $issue) {
+            yield $row([$issue['severity'], $issue['message']]);
+        }
+        if (!$trace['mismatches']) {
+            yield $row(['none', 'Nothing found that does not add up.']);
         }
     }
 
@@ -2285,10 +2717,15 @@ class DiagnosticController extends Controller
     public function taxPipelineDiagnostic(Request $request)
     {
         try {
-            $month = $request->input('month', \Carbon\Carbon::now()->subMonth()->format('Y-m'));
+            $month = (string) $request->input('month', \Carbon\Carbon::now()->subMonthNoOverflow()->format('Y-m'));
+            if (!preg_match('/^\d{4}-(0[1-9]|1[0-2])$/', $month)) {
+                return response()->json(['success' => false, 'error' => 'The month is YYYY-MM.'], 400);
+            }
             $characterId = (int) $request->input('character_id');
 
-            $monthStart = \Carbon\Carbon::createFromFormat('Y-m', $month)->startOfMonth();
+            // From the 1st: a year and month alone take today's day, and on
+            // the 31st that runs a 30 day month into the next.
+            $monthStart = \Carbon\Carbon::parse($month . '-01')->startOfMonth();
             $monthEnd = $monthStart->copy()->endOfMonth();
 
             $taxService = app(\MiningManager\Services\Tax\TaxCalculationService::class);
@@ -2319,6 +2756,10 @@ class DiagnosticController extends Controller
             $byStatus = $taxRecords->groupBy('status')->map->count();
             $totalOwed = $taxRecords->sum('amount_owed');
             $totalPaid = $taxRecords->sum('amount_paid');
+            // What was waived, whole or in part, or exempted is not being
+            // collected, so it is no shortfall in the rate.
+            $totalWaived = $taxRecords->sum(fn ($tax) => $tax->getWrittenOffAmount());
+            $toCollect = $totalOwed - $totalWaived;
 
             $pipeline['tax_records'] = [
                 'status' => $taxRecords->isNotEmpty() ? 'pass' : 'warning',
@@ -2326,7 +2767,8 @@ class DiagnosticController extends Controller
                 'by_status' => $byStatus->toArray(),
                 'total_owed' => round($totalOwed, 2),
                 'total_paid' => round($totalPaid, 2),
-                'collection_rate' => $totalOwed > 0 ? round(($totalPaid / $totalOwed) * 100, 1) : 0,
+                'total_waived' => round($totalWaived, 2),
+                'collection_rate' => $toCollect > 0 ? round(($totalPaid / $toCollect) * 100, 1) : 0,
             ];
 
             // Step 3: Tax codes
@@ -2361,7 +2803,9 @@ class DiagnosticController extends Controller
                 'status' => $overdueCount === 0 ? 'pass' : 'warning',
                 'count' => $overdueCount,
                 'overdue_records' => $taxRecords->filter(fn($t) => $t->isOverdue())->map(fn($t) => [
-                    'id' => $t->id, 'character_id' => $t->character_id, 'amount_owed' => $t->amount_owed, 'due_date' => $t->due_date?->toDateString(),
+                    'id' => $t->id, 'character_id' => $t->character_id, 'amount_owed' => $t->amount_owed,
+                    // Paid and part waived come off what is late.
+                    'left' => $t->getRemainingBalance(), 'due_date' => $t->due_date?->toDateString(),
                 ])->values()->take(10)->toArray(),
             ];
 
@@ -2740,7 +3184,7 @@ class DiagnosticController extends Controller
                 $results['mining_summary'] = [
                     'total_volume' => $analyticsService->getTotalVolume($startDate, $endDate),
                     'total_value' => round($analyticsService->getTotalValue($startDate, $endDate), 2),
-                    'unique_miners' => $analyticsService->getUniqueMinerCount($startDate, $endDate),
+                    'unique_miners' => $analyticsService->getUniquePlayerCount($startDate, $endDate),
                 ];
             } catch (\Exception $e) {
                 $results['mining_summary'] = ['error' => $e->getMessage()];
@@ -3222,19 +3666,14 @@ class DiagnosticController extends Controller
                 ], 404);
             }
 
-            // Identify category
+            // Classified by the same two calls the ledger and the tax run use,
+            // so an ore missing from the registry's list comes out as ore here
+            // too, and abyssal and Triglavian ore get their own rates.
             $isMoonOre = TypeIdRegistry::isMoonOre($typeId);
-            $isIce = TypeIdRegistry::isIce($typeId);
-            $isGas = TypeIdRegistry::isGas($typeId);
-            $isRegularOre = TypeIdRegistry::isRegularOre($typeId);
             $rarity = $isMoonOre ? TypeIdRegistry::getMoonOreRarity($typeId) : null;
             $isJackpot = $isMoonOre ? in_array($typeId, TypeIdRegistry::getAllJackpotOres()) : false;
-
-            $category = 'unknown';
-            if ($isMoonOre) $category = 'moon_ore';
-            elseif ($isIce) $category = 'ice';
-            elseif ($isGas) $category = 'gas';
-            elseif ($isRegularOre) $category = 'ore';
+            $category = $isMoonOre ? 'moon_ore' : OreClassifier::category($typeId);
+            $taxCategory = OreClassifier::taxCategory($typeId);
 
             // Load settings
             $pricingSettings = $this->settingsService->getPricingSettings();
@@ -3323,7 +3762,7 @@ class DiagnosticController extends Controller
 
             // Step 5: what each tax profile charges on it. The figure up top is
             // the Moon Owner's, which taxes its members at its refineries.
-            $rateKey = $isMoonOre && $rarity ? "moon_ore.{$rarity}" : ($isIce ? 'ice' : ($isGas ? 'gas' : ($isRegularOre ? 'ore' : null)));
+            $rateKey = $isMoonOre ? ($rarity ? "moon_ore.{$rarity}" : null) : $taxCategory;
             $moonOwner = (int) $this->settingsService->getSettingForCorporation('general.moon_owner_corporation_id', null) ?: null;
             $profiles = $this->settingsService->taxProfiles();
             $configured = count($profiles) > 1;
@@ -3586,7 +4025,7 @@ class DiagnosticController extends Controller
                 // Source of truth for MM's market is MC's per-plugin pricing
                 // preference. SettingsManagerService::getPricingSettings()
                 // already resolves this via the bridge — see
-                // SettingsManagerService::resolveMcMarket.
+                // SettingsManagerService::resolveMcPreference.
                 $mcMarket = $pricingSettings['manager_core_market'];
                 $result['manager_core'] = [
                     'market' => $mcMarket,
@@ -3893,6 +4332,7 @@ class DiagnosticController extends Controller
                 'planner_url' => rtrim(config('app.url', ''), '/') . '/mining-manager/moon/planner',
             ])),
             'moon_scan_missing' => $ns->sendMoonScanMissing($data),
+            'plugin_health' => $ns->sendPluginHealth($data['findings'] ?? []),
             'schedule_needs_filling' => $ns->sendScheduleNeedsFilling(array_merge($data, [
                 'refineries' => $data['refineries'] ?? ['Perimeter: Diagnostic Athanor (R32), nothing planned', 'Jita: Diagnostic Tatara (R16), 1 of 2 planned'],
                 'more_count' => (int) ($data['more_count'] ?? 0),
@@ -4193,6 +4633,7 @@ class DiagnosticController extends Controller
             'event_review' => 'Event Review',
             'price_provider' => 'Price Provider Trouble',
             'moon_scan_missing' => 'Moon Scan Missing (moons with no scan)',
+            'plugin_health' => 'Plugin Health Report',
             'moon_ready' => 'Moon Extraction Ready',
             'jackpot_detected' => 'Jackpot Detected',
             'moon_chunk_unstable' => 'Moon Chunk Unstable (capital safety)',
@@ -4381,6 +4822,7 @@ class DiagnosticController extends Controller
             'schedule_needs_filling' => NotificationService::TYPE_SCHEDULE_NEEDS_FILLING,
             'price_provider' => NotificationService::TYPE_PRICE_PROVIDER,
             'moon_scan_missing' => NotificationService::TYPE_MOON_SCAN_MISSING,
+            'plugin_health' => NotificationService::TYPE_PLUGIN_HEALTH,
             'metenox_cargo_full' => NotificationService::TYPE_METENOX_CARGO_FULL,
             default => NotificationService::TYPE_CUSTOM,
         };
@@ -4407,6 +4849,7 @@ class DiagnosticController extends Controller
     protected function testDiscordChannel(array &$logs, array &$summary, string $type, array $data, int $characterId, string $characterName, $webhookId, $customWebhookUrl, array $settings, bool $testPing = false): void
     {
         // Resolve webhook URL
+        $webhook = null;
         $webhookUrl = null;
         $webhookName = 'Custom URL';
 
@@ -4596,6 +5039,7 @@ class DiagnosticController extends Controller
                 'schedule_needs_filling' => NotificationService::TYPE_SCHEDULE_NEEDS_FILLING,
                 'price_provider' => NotificationService::TYPE_PRICE_PROVIDER,
                 'moon_scan_missing' => NotificationService::TYPE_MOON_SCAN_MISSING,
+                'plugin_health' => NotificationService::TYPE_PLUGIN_HEALTH,
                 'metenox_cargo_full' => NotificationService::TYPE_METENOX_CARGO_FULL,
                 default => NotificationService::TYPE_CUSTOM,
             };
@@ -4880,6 +5324,7 @@ class DiagnosticController extends Controller
                 'schedule_needs_filling' => NotificationService::TYPE_SCHEDULE_NEEDS_FILLING,
                 'price_provider' => NotificationService::TYPE_PRICE_PROVIDER,
                 'moon_scan_missing' => NotificationService::TYPE_MOON_SCAN_MISSING,
+                'plugin_health' => NotificationService::TYPE_PLUGIN_HEALTH,
                 'metenox_cargo_full' => NotificationService::TYPE_METENOX_CARGO_FULL,
                 default => NotificationService::TYPE_CUSTOM,
             };
@@ -5119,6 +5564,31 @@ class DiagnosticController extends Controller
                 'moons_url' => rtrim(config('app.url', ''), '/') . '/tools/moons',
                 'corporation_id' => (int) $this->settingsService->getSetting('general.moon_owner_corporation_id', 0),
             ],
+            'plugin_health' => (function () {
+                $findings = [
+                    [
+                        'key' => 'types_reach_nobody:jackpot_detected,moon_chunk_unstable',
+                        'severity' => \MiningManager\Services\Notification\PluginHealth::SEVERITY_WARN,
+                        'title' => '2 alerts reach nobody',
+                        'detail' => 'These are switched on but bound to no webhook that would get them, so they are detected and then go nowhere: Jackpot Detected, Moon Chunk Unstable.',
+                        'action' => 'Settings, Webhooks to bind them, or Settings, Notifications to switch them off',
+                    ],
+                    [
+                        'key' => 'webhook_failing:0',
+                        'severity' => \MiningManager\Services\Notification\PluginHealth::SEVERITY_WARN,
+                        'title' => 'Webhook "Diagnostic Webhook" is refusing messages',
+                        'detail' => 'Its last delivery failed 3 hours ago, and nothing has got through since 2 days ago. Last error: Discord returned status 404: {"message": "Unknown Webhook", "code": 10015}',
+                        'action' => 'Settings, Webhooks: check the URL is still valid, then use Test',
+                    ],
+                ];
+
+                return [
+                    'findings' => $findings,
+                    'count' => count($findings),
+                    'needs_decision' => false,
+                    'description' => 'Nothing here is urgent, but these are not doing what you would expect.',
+                ];
+            })(),
             'metenox_cargo_full' => [
                 // Default sample for the metenox_cargo_full live-fire preview.
                 // Operators can override via test_* inputs to preview a

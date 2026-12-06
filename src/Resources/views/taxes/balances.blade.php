@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.tax_management'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 @include('mining-manager::taxes.partials.datatables-styles')
 @endpush
 
@@ -172,7 +172,9 @@
                                     {{-- The split is the answer to "I sent 1.2b, where did it
                                          go?". Without it the row only shows the leftover and
                                          looks like the payment was smaller than it was. --}}
-                                    @if($credit->settled_on_arrival > 0)
+                                    @if($credit->source === \MiningManager\Models\PaymentCredit::SOURCE_REOPENED)
+                                    <div class="small text-muted">{{ trans('mining-manager::taxes.balance_from_reopened_bill') }}</div>
+                                    @elseif($credit->settled_on_arrival > 0)
                                     <div class="small text-muted">
                                         {{ trans('mining-manager::taxes.balance_settled_on_arrival', [
                                             'amount' => number_format($credit->settled_on_arrival, 2),

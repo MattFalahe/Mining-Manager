@@ -9,6 +9,7 @@ use MiningManager\Services\Tax\PaymentAllocationService;
 use MiningManager\Services\Tax\TaxCalculationService;
 use MiningManager\Services\Tax\TaxPeriodHelper;
 use MiningManager\Services\Tax\TaxTotals;
+use MiningManager\Services\Tax\TaxWaiver;
 use MiningManager\Services\Tax\WalletTransferService;
 use MiningManager\Services\Tax\TaxCodeGeneratorService;
 use MiningManager\Services\Configuration\SettingsManagerService;
@@ -300,6 +301,7 @@ class TaxController extends Controller
         // status alone.
         $outstanding = TaxTotals::outstanding($scopeSummary(MiningTax::query()));
         $collected = TaxTotals::collectedThisMonth($scopeSummary(MiningTax::query()));
+        $writtenOff = TaxTotals::writtenOffThisMonth($scopeSummary(MiningTax::query()));
 
         $totalOwed = $outstanding['owed'];
         $totalOverdue = $outstanding['overdue'];
@@ -320,6 +322,18 @@ class TaxController extends Controller
             'overdue_count' => $overdueCount,
             'paid_count' => $paidCount,
             'collection_rate' => $collectionRate,
+            'written_off' => $writtenOff['amount'],
+            'written_off_count' => $writtenOff['bills'],
+            'owed_breakdown' => [
+                'billed' => $outstanding['owed_billed'],
+                'waived' => $outstanding['owed_waived'],
+                'paid' => $outstanding['owed_paid'],
+            ],
+            'overdue_breakdown' => [
+                'billed' => $outstanding['overdue_billed'],
+                'waived' => $outstanding['overdue_waived'],
+                'paid' => $outstanding['overdue_paid'],
+            ],
         ];
 
         // Add corp vs guest breakdown if moon owner is configured
@@ -1234,6 +1248,15 @@ class TaxController extends Controller
                 // credits at the same moment is added to, not written over.
                 $tax = MiningTax::where('id', $taxId)->lockForUpdate()->firstOrFail();
 
+                // Nothing is owed on a bill let off, so marking it paid would
+                // count what was let off as collected, and a part payment
+                // would leave the rest owed again. Wallet payments skip it too.
+                if ($tax->isWrittenOff()) {
+                    throw new \DomainException(trans('mining-manager::taxes.mark_paid_let_off', [
+                        'status' => trans('mining-manager::taxes.' . $tax->status),
+                    ]));
+                }
+
                 // Accumulate partial payments
                 $previouslyPaid = (float) ($tax->amount_paid ?? 0);
                 $totalPaid = round($previouslyPaid + $amountPaid, 2);
@@ -1242,7 +1265,7 @@ class TaxController extends Controller
                 // whole ISK, so a figure typed from the page can come up a
                 // fraction short, and an exact comparison left that bill
                 // part paid over pennies, with a reminder every day.
-                $settled = round((float) $tax->amount_owed - $totalPaid, 2) < PaymentAllocationService::SETTLED_TOLERANCE;
+                $settled = round($tax->getAmountDue() - $totalPaid, 2) < PaymentAllocationService::SETTLED_TOLERANCE;
 
                 $tax->status = $settled ? 'paid' : 'partial';
                 $tax->amount_paid = $totalPaid;
@@ -1271,7 +1294,7 @@ class TaxController extends Controller
                     'character_id' => (int) $tax->character_id,
                     'amount' => $amountPaid,
                     'source' => PaymentAllocation::SOURCE_MANUAL,
-                    'allocated_by' => auth()->user()->main_character_id ?? auth()->id(),
+                    'allocated_by' => auth()->user()->main_character_id ?: auth()->id(),
                     'notes' => $paymentNote,
                     'allocated_at' => Carbon::now(),
                 ]);
@@ -1306,6 +1329,11 @@ class TaxController extends Controller
             return response()->json([
                 'status' => 'error',
                 'message' => $e->validator->errors()->first(),
+            ], 422);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
             ], 422);
         } catch (\Exception $e) {
             Log::error('Error marking tax as paid: ' . $e->getMessage());
@@ -1353,7 +1381,7 @@ class TaxController extends Controller
             $result = $this->allocationService->recordPaymentByHand(
                 $characterId,
                 $amount,
-                $user->main_character_id ?? $user->id,
+                $user->main_character_id ?: $user->id,
                 $paymentNote
             );
 
@@ -1398,12 +1426,23 @@ class TaxController extends Controller
             $taxId = (int) $validated['tax_id'];
             $tax = MiningTax::findOrFail($taxId);
 
+            // The scheduled reminders skip a bill let off; asking for it by
+            // hand would ask the member for what was let off.
+            if ($tax->isWrittenOff()) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => trans('mining-manager::taxes.reminder_let_off', [
+                        'status' => trans('mining-manager::taxes.' . $tax->status),
+                    ]),
+                ], 422);
+            }
+
             $dueDate = $tax->due_date ? Carbon::parse($tax->due_date) : Carbon::now();
             $daysRemaining = (int) max(0, Carbon::now()->startOfDay()->diffInDays($dueDate->startOfDay(), false));
 
             // Ask for what is left, not what was originally charged, and say
-            // how much of it their balance already met.
-            $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+            // how much of it their balance already met and how much was waived.
+            $outstanding = $tax->getRemainingBalance();
             $creditApplied = round((float) PaymentAllocation::where('mining_tax_id', $tax->id)
                 ->where('source', PaymentAllocation::SOURCE_CREDIT)
                 ->sum('amount'), 2);
@@ -1413,7 +1452,7 @@ class TaxController extends Controller
                 $outstanding,
                 $dueDate,
                 $daysRemaining,
-                ['credit_applied' => $creditApplied]
+                ['credit_applied' => $creditApplied] + NotificationService::partWaivedContext(collect([$tax]))
             );
 
             // Update reminder tracking on the tax record
@@ -1460,7 +1499,7 @@ class TaxController extends Controller
             $paymentDate = Carbon::parse($request->input('payment_date', Carbon::now()));
 
             $user = auth()->user();
-            $actorId = $user->main_character_id ?? $user->id;
+            $actorId = $user->main_character_id ?: $user->id;
             $actorName = $user->main_character->name ?? $user->name ?? 'Unknown';
 
             // Was a single mass UPDATE setting amount_paid = amount_owed. That
@@ -1469,12 +1508,19 @@ class TaxController extends Controller
             // row, but each invoice now leaves the same trail as any other
             // payment.
             $updated = 0;
+            $letOff = 0;
 
-            DB::transaction(function () use ($taxIds, $paymentDate, $actorId, $actorName, &$updated) {
+            DB::transaction(function () use ($taxIds, $paymentDate, $actorId, $actorName, &$updated, &$letOff) {
                 $taxes = MiningTax::whereIn('id', $taxIds)->lockForUpdate()->get();
 
                 foreach ($taxes as $tax) {
-                    $owed = (float) $tax->amount_owed;
+                    // Same as markPaid(): nothing is owed on a bill let off.
+                    if ($tax->isWrittenOff()) {
+                        $letOff++;
+                        continue;
+                    }
+
+                    $owed = $tax->getAmountDue();
                     $alreadyPaid = (float) ($tax->amount_paid ?? 0);
                     $delta = round($owed - $alreadyPaid, 2);
 
@@ -1517,12 +1563,18 @@ class TaxController extends Controller
 
             Log::info('Taxes bulk marked as paid', [
                 'count' => $updated,
+                'left_let_off' => $letOff,
                 'marked_by' => $actorName,
             ]);
 
+            $message = trans('mining-manager::taxes.bulk_marked_success', ['count' => $updated]);
+            if ($letOff > 0) {
+                $message = rtrim($message, '.') . '. ' . trans('mining-manager::taxes.bulk_marked_skipped_let_off', ['count' => $letOff]);
+            }
+
             return response()->json([
                 'status' => 'success',
-                'message' => trans('mining-manager::taxes.bulk_marked_success', ['count' => $updated]),
+                'message' => $message,
             ]);
 
         } catch (\Exception $e) {
@@ -1534,6 +1586,213 @@ class TaxController extends Controller
                 'error' => $e->getMessage(),
             ], 500);
         }
+    }
+
+    /**
+     * Let a bill off, whole or a share of it: that part will not be collected.
+     * Nothing is recorded as collected, and what was paid beyond what is still
+     * due moves to the member's balance. Share 0 takes a part waiver off.
+     */
+    public function waive(Request $request, $id)
+    {
+        try {
+            $validated = $request->validate([
+                'reason' => 'required|string|max:255',
+                'share' => 'nullable|integer|in:0,' . implode(',', MiningTax::PART_WAIVE_SHARES) . ',100',
+            ]);
+
+            $share = (int) ($validated['share'] ?? 100);
+            $user = auth()->user();
+            $userName = $user->main_character->name ?? $user->name ?? 'Unknown';
+
+            $result = app(TaxWaiver::class)->waive(
+                (int) $id,
+                $validated['reason'],
+                (int) $user->id,
+                $userName,
+                $user->main_character_id ?: $user->id,
+                $share
+            );
+
+            Log::info($share === 0 ? 'Tax waiver taken off' : 'Tax waived', [
+                'tax_id' => (int) $id,
+                'share' => $share,
+                'waived' => $result['waived'],
+                'left_to_pay' => $result['left'],
+                'moved_to_balance' => $result['moved'],
+                'left_on_bill' => $result['stays'],
+                'waived_by' => $userName,
+                'reason' => $validated['reason'],
+            ]);
+
+            $message = $this->waivedMessage($result);
+            if ($result['moved'] > 0) {
+                $message .= ' ' . $this->letOffMovedMessage($result['moved']);
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'message' => $message,
+            ]);
+
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->validator->errors()->first(),
+            ], 422);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => trans('mining-manager::taxes.tax_not_found'),
+            ], 404);
+        } catch (\DomainException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
+        } catch (\Exception $e) {
+            Log::error('Error waiving tax: ' . $e->getMessage());
+
+            return response()->json([
+                'status' => 'error',
+                'message' => trans('mining-manager::taxes.error_waiving'),
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * Let several bills off with one reason and one share. Each is waived on
+     * its own, so a bill paid, let off already or already at that share is
+     * passed over without holding up the rest.
+     */
+    public function bulkWaive(Request $request)
+    {
+        try {
+            $validated = $request->validate([
+                'tax_ids' => 'required|array|min:1',
+                'tax_ids.*' => 'integer|min:1',
+                'reason' => 'required|string|max:255',
+                'share' => 'nullable|integer|in:' . implode(',', MiningTax::PART_WAIVE_SHARES) . ',100',
+            ]);
+
+            $share = (int) ($validated['share'] ?? 100);
+            $user = auth()->user();
+            $userName = $user->main_character->name ?? $user->name ?? 'Unknown';
+            $waiver = app(TaxWaiver::class);
+
+            $count = 0;
+            $skipped = 0;
+            $total = 0.0;
+            $moved = 0.0;
+            $left = 0.0;
+
+            foreach (array_unique(array_map('intval', $validated['tax_ids'])) as $taxId) {
+                try {
+                    $result = $waiver->waive($taxId, $validated['reason'], (int) $user->id, $userName, $user->main_character_id ?: $user->id, $share);
+                    $count++;
+                    $total += $result['waived'];
+                    $moved += $result['moved'];
+                    $left += $result['left'];
+                } catch (\DomainException | \Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+                    $skipped++;
+                }
+            }
+
+            Log::info('Taxes bulk waived', [
+                'count' => $count,
+                'skipped' => $skipped,
+                'share' => $share,
+                'waived' => round($total, 2),
+                'left_to_pay' => round($left, 2),
+                'moved_to_balance' => round($moved, 2),
+                'waived_by' => $userName,
+                'reason' => $validated['reason'],
+            ]);
+
+            $message = $share === 100
+                ? trans('mining-manager::taxes.bulk_waived_success', [
+                    'count' => $count,
+                    'amount' => number_format($total, 0),
+                ])
+                : trans('mining-manager::taxes.bulk_waived_part_success', [
+                    'count' => $count,
+                    'share' => $share,
+                    'amount' => number_format($total, 0),
+                    'left' => number_format($left, 0),
+                ]);
+            if ($moved > 0) {
+                $message .= ' ' . trans('mining-manager::taxes.bulk_let_off_moved', ['moved' => number_format($moved, 0)]);
+            }
+            if ($skipped > 0) {
+                $message .= ' ' . trans($share === 100
+                    ? 'mining-manager::taxes.bulk_waived_skipped'
+                    : 'mining-manager::taxes.bulk_waived_part_skipped', ['count' => $skipped, 'share' => $share]);
+            }
+
+            return response()->json([
+                'status' => 'success',
+                'message' => $message,
+            ]);
+
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->validator->errors()->first(),
+            ], 422);
+        } catch (\Exception $e) {
+            Log::error('Error bulk waiving taxes: ' . $e->getMessage());
+
+            return response()->json([
+                'status' => 'error',
+                'message' => trans('mining-manager::taxes.error_waiving'),
+                'error' => $e->getMessage(),
+            ], 500);
+        }
+    }
+
+    /**
+     * What a waive did, in a line: let off whole, a share of it, or a part
+     * waiver taken off.
+     *
+     * @param array{share: int, waived: float, left: float} $result
+     */
+    private function waivedMessage(array $result): string
+    {
+        if ($result['share'] === 100) {
+            return trans('mining-manager::taxes.waived_success', [
+                'amount' => number_format($result['waived'], 0),
+            ]);
+        }
+
+        if ($result['share'] === 0) {
+            return trans('mining-manager::taxes.waiver_taken_off', [
+                'left' => number_format($result['left'], 0),
+            ]);
+        }
+
+        return trans($result['left'] > 0
+            ? 'mining-manager::taxes.waived_part_success'
+            : 'mining-manager::taxes.waived_part_settled', [
+            'share' => $result['share'],
+            'amount' => number_format($result['waived'], 0),
+            'left' => number_format($result['left'], 0),
+        ]);
+    }
+
+    /**
+     * Where the money paid on a bill just let off went, and when it pays
+     * anything again.
+     */
+    private function letOffMovedMessage(float $moved): string
+    {
+        $autoMatch = (bool) ($this->settingsService->getPaymentSettings()['auto_match_payments'] ?? true);
+
+        return trans($autoMatch
+            ? 'mining-manager::taxes.let_off_moved_to_balance'
+            : 'mining-manager::taxes.let_off_moved_to_balance_no_auto_match', [
+            'moved' => number_format($moved, 0),
+        ]);
     }
 
     /**
@@ -1549,7 +1808,11 @@ class TaxController extends Controller
         try {
             $taxIds = $request->input('tax_ids', []);
 
-            $taxes = MiningTax::whereIn('id', $taxIds)->get();
+            // A bill let off is not owed, so it adds nothing to what anyone
+            // is reminded of.
+            $taxes = MiningTax::whereIn('id', $taxIds)
+                ->whereNotIn('status', MiningTax::WRITTEN_OFF_STATUSES)
+                ->get();
             $sent = 0;
             $errors = 0;
 
@@ -1558,9 +1821,7 @@ class TaxController extends Controller
 
             foreach ($taxesByCharacter as $characterId => $characterTaxes) {
                 try {
-                    $totalOwed = round($characterTaxes->sum(
-                        fn ($t) => max(0, (float) $t->amount_owed - (float) ($t->amount_paid ?? 0))
-                    ), 2);
+                    $totalOwed = round($characterTaxes->sum(fn ($t) => $t->getRemainingBalance()), 2);
 
                     if ($totalOwed <= 0) {
                         continue;
@@ -1580,7 +1841,7 @@ class TaxController extends Controller
                         (float) $totalOwed,
                         $dueDate,
                         $daysRemaining,
-                        ['credit_applied' => $creditApplied]
+                        ['credit_applied' => $creditApplied] + NotificationService::partWaivedContext($characterTaxes)
                     );
 
                     // Update reminder tracking on each tax record
@@ -1784,6 +2045,22 @@ class TaxController extends Controller
             $currentPeriodEnd
         );
 
+        // Every bill of the account with tax let off, waived whole or in part,
+        // or exempted, newest first, for the banner beside the event discount.
+        $partWaiver = MiningTax::recordsPartWaiver();
+        $waivedBills = MiningTax::whereIn('character_id', $taxCharacterIds)
+            ->where(function ($q) use ($partWaiver) {
+                $q->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES);
+
+                if ($partWaiver) {
+                    $q->orWhere('waived_amount', '>', 0);
+                }
+            })
+            ->orderByRaw('COALESCE(period_start, month) DESC')
+            ->get()
+            ->filter(fn (MiningTax $bill) => $bill->getWrittenOffAmount() > 0)
+            ->values();
+
         // Get payment statistics (all time)
         // Everything paid, instalments on unsettled bills included. Counting
         // settled bills alone left this card short of the Totals row beneath it
@@ -1837,6 +2114,7 @@ class TaxController extends Controller
         return view('mining-manager::taxes.my-taxes', compact(
             'creditBalance',
             'creditRecords',
+            'waivedBills',
             'taxHistory',
             'summary',
             'currentTax',
@@ -2155,7 +2433,9 @@ class TaxController extends Controller
                 try {
                     $outcome = $this->walletService->matchTransaction((int) $transactionId, ['apply' => true]);
 
-                    if ($outcome['applied']) {
+                    // Held as credit is the money landing too: nothing was
+                    // open to put it against.
+                    if ($outcome['applied'] || $outcome['credited'] > 0) {
                         $results['verified']++;
                         continue;
                     }
@@ -2244,7 +2524,7 @@ class TaxController extends Controller
 
         try {
             $user = auth()->user();
-            $actorId = $user->main_character_id ?? $user->id;
+            $actorId = $user->main_character_id ?: $user->id;
             $actorName = $user->main_character->name ?? $user->name ?? 'Unknown';
 
             $notes = trim("Assigned by {$actorName}" . (!empty($validated['notes']) ? ": {$validated['notes']}" : ''));
@@ -2335,16 +2615,18 @@ class TaxController extends Controller
 
         try {
             $user = auth()->user();
-            $actorId = $user->main_character_id ?? $user->id;
+            $actorId = $user->main_character_id ?: $user->id;
 
             $result = $this->walletService->unassign((int) $validated['transaction_id'], $actorId);
 
             if (!$result['reversed']) {
                 return response()->json([
                     'status' => 'error',
-                    'message' => $result['reason'] === 'credit_partially_spent'
-                        ? trans('mining-manager::taxes.unassign_credit_spent')
-                        : trans('mining-manager::taxes.unassign_failed'),
+                    'message' => match ($result['reason']) {
+                        'credit_partially_spent' => trans('mining-manager::taxes.unassign_credit_spent'),
+                        'nothing_recorded' => trans('mining-manager::taxes.unassign_nothing_recorded'),
+                        default => trans('mining-manager::taxes.unassign_failed'),
+                    },
                 ], 422);
             }
 
@@ -2415,7 +2697,7 @@ class TaxController extends Controller
             $transactionId = (int) $validated['transaction_id'];
 
             $user = auth()->user();
-            $dismissedBy = $user->main_character_id ?? $user->id;
+            $dismissedBy = $user->main_character_id ?: $user->id;
 
             DB::table('mining_manager_dismissed_transactions')->updateOrInsert(
                 ['transaction_id' => $transactionId],
@@ -2545,6 +2827,11 @@ class TaxController extends Controller
 
         $features = $this->getFeatureFlags();
 
+        // SeAT keeps the user's main character name on the user.
+        $writtenOffBy = ($tax->isWrittenOff() || $tax->isPartWaived()) && $tax->written_off_by
+            ? DB::table('users')->where('id', $tax->written_off_by)->value('name')
+            : null;
+
         return view('mining-manager::taxes.details', compact(
             'tax',
             'miningBreakdown',
@@ -2557,7 +2844,8 @@ class TaxController extends Controller
             'viewAll',
             'features',
             'paymentHistory',
-            'creditApplied'
+            'creditApplied',
+            'writtenOffBy'
         ));
     }
 
@@ -2593,7 +2881,7 @@ class TaxController extends Controller
 
         try {
             $user = auth()->user();
-            $actorId = $user->main_character_id ?? $user->id;
+            $actorId = $user->main_character_id ?: $user->id;
             $actorName = $user->main_character->name ?? $user->name ?? 'Unknown';
 
             $result = app(\MiningManager\Services\Tax\RefundService::class)->record(
@@ -2656,7 +2944,7 @@ class TaxController extends Controller
 
         try {
             $user = auth()->user();
-            $actorId = $user->main_character_id ?? $user->id;
+            $actorId = $user->main_character_id ?: $user->id;
             $actorName = $user->main_character->name ?? $user->name ?? 'Unknown';
 
             $result = app(\MiningManager\Services\Tax\RefundService::class)->markSent(
@@ -2707,7 +2995,7 @@ class TaxController extends Controller
 
         try {
             $user = auth()->user();
-            $actorId = $user->main_character_id ?? $user->id;
+            $actorId = $user->main_character_id ?: $user->id;
             $actorName = $user->main_character->name ?? $user->name ?? 'Unknown';
 
             $result = app(\MiningManager\Services\Tax\RefundService::class)->revertToPending(
@@ -2846,7 +3134,11 @@ class TaxController extends Controller
         }
 
         foreach ($credits as $credit) {
-            $settled = (float) ($settledByPayment[$credit->transaction_id] ?? 0);
+            // Taken off a reopened bill: the rest of that payment is
+            // accounted for elsewhere, so this row is only what came off.
+            $settled = $credit->source === PaymentCredit::SOURCE_REOPENED
+                ? 0.0
+                : (float) ($settledByPayment[$credit->transaction_id] ?? 0);
 
             $credit->settled_on_arrival = $settled;
             $credit->payment_total = round($settled + (float) $credit->amount, 2);
@@ -3020,7 +3312,7 @@ class TaxController extends Controller
             // Reading the figures rather than trusting the status alone, because
             // a hand-assigned payment is exactly the case where the two can
             // disagree.
-            $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+            $outstanding = $tax->getRemainingBalance();
 
             if ($tax->status !== 'paid' && $outstanding > 1) {
                 return response()->json([
@@ -3109,19 +3401,131 @@ class TaxController extends Controller
             // Wrap mining_taxes update + tax_codes update atomically so a partial
             // failure can't leave active tax codes after a tax row is marked paid
             // (which would cause the wallet listener to double-process).
-            $oldStatus = DB::transaction(function () use ($id, $validated, $userName) {
+            $change = DB::transaction(function () use ($id, $validated, $userName) {
                 // Locked for the same reason as markPaid(): a wallet payment
                 // landing meanwhile would otherwise be overwritten.
                 $tax = MiningTax::where('id', $id)->lockForUpdate()->firstOrFail();
+
+                // Paid straight from let off records the whole bill as
+                // collected by hand, as Mark as Paid would. Opening it again
+                // first keeps the two steps visible.
+                if ($validated['status'] === 'paid' && $tax->isWrittenOff()) {
+                    throw new \DomainException(trans('mining-manager::taxes.mark_paid_let_off', [
+                        'status' => trans('mining-manager::taxes.' . $tax->status),
+                    ]));
+                }
+
                 $oldStatus = $tax->status;
                 $tax->status = $validated['status'];
+                $change = ['old' => $oldStatus, 'taken_off' => 0.0, 'moved' => 0.0, 'left' => 0.0, 'refused' => false, 'let_off' => false];
+
+                // Who let a bill off is cleared when it opens again, so the
+                // notes keep both turns, with what was let off.
+                $wasLetOff = in_array($oldStatus, MiningTax::WRITTEN_OFF_STATUSES, true);
+                $isLetOff = in_array($validated['status'], MiningTax::WRITTEN_OFF_STATUSES, true);
+                if ($wasLetOff !== $isLetOff) {
+                    // Exempted gives back what was paid on the bill, as Waive
+                    // does: a bill nobody owes keeps none of the member's money.
+                    if ($isLetOff && (float) ($tax->amount_paid ?? 0) > 0) {
+                        $change['let_off'] = true;
+                        $change['moved'] = $this->allocationService->holdPaymentsOfLetOffBill(
+                            $tax,
+                            auth()->user()->main_character_id ?: auth()->id(),
+                            "Taken off bill #{$tax->id} when {$userName} set it to {$validated['status']}"
+                        );
+                        $change['left'] = $tax->takeOffPaid($change['moved']);
+                    }
+
+                    $note = Carbon::now()->format('Y-m-d H:i') . " - Status changed from {$oldStatus} to {$validated['status']} by {$userName}"
+                        . ($isLetOff ? ': ' . number_format($tax->getRemainingBalance(), 0) . ' ISK let off.' : '.')
+                        . ($change['moved'] > 0 ? ' ' . number_format($change['moved'], 0) . " ISK paid on it moved to the member's balance." : '')
+                        . ($change['left'] > 0 ? ' ' . number_format($change['left'], 0) . ' ISK credited before payments were recorded one by one stays on it.' : '');
+                    $tax->notes = $tax->notes ? $tax->notes . "\n\n" . $note : $note;
+                }
+
+                // Unpaid or Overdue on a bill with money on it. This is the
+                // only way to undo Mark as Paid, so what was recorded by hand
+                // comes off. Wallet payments and held credit are the member's
+                // money: they move to the member's balance, and the next
+                // wallet check pays their oldest open bill with them. Only a
+                // payment credited before payments were recorded one by one
+                // has nothing to move, and stays on the bill.
+                if (in_array($validated['status'], ['unpaid', 'overdue'], true) && (float) ($tax->amount_paid ?? 0) > 0) {
+                    $settledBefore = in_array($oldStatus, ['paid', 'partial'], true);
+
+                    $byHand = $settledBefore
+                        ? PaymentAllocation::where('mining_tax_id', $tax->id)
+                            ->whereNull('transaction_id')
+                            ->whereNull('credit_id')
+                            ->get()
+                        : collect();
+
+                    $takenOff = round(min((float) $tax->amount_paid, (float) $byHand->sum('amount')), 2);
+
+                    if ($takenOff > 0) {
+                        PaymentAllocation::whereIn('id', $byHand->pluck('id'))->delete();
+                    }
+
+                    $moved = $settledBefore
+                        ? round(min(
+                            (float) $tax->amount_paid - $takenOff,
+                            $this->allocationService->holdPaymentsOfReopenedBill(
+                                $tax,
+                                auth()->user()->main_character_id ?: auth()->id(),
+                                "Taken off bill #{$tax->id} when {$userName} set it to {$validated['status']}"
+                            )
+                        ), 2)
+                        : 0.0;
+
+                    $left = round(max(0, (float) $tax->amount_paid - $takenOff - $moved), 2);
+
+                    if ($takenOff <= 0 && $moved <= 0 && $settledBefore) {
+                        return ['refused' => true, 'left' => $left] + $change;
+                    }
+
+                    $said = [];
+                    if ($takenOff > 0) {
+                        $said[] = number_format($takenOff, 0) . ' ISK recorded by hand taken off.';
+                    }
+                    if ($moved > 0) {
+                        $said[] = number_format($moved, 0) . " ISK from wallet payments or held credit moved to the member's balance.";
+                    }
+                    if ($said) {
+                        $note = Carbon::now()->format('Y-m-d H:i') . " - Status changed to {$validated['status']} by {$userName}: " . implode(' ', $said);
+                        $tax->notes = $tax->notes ? $tax->notes . "\n\n" . $note : $note;
+                    }
+
+                    $tax->amount_paid = $left;
+
+                    if ($left > 0) {
+                        $settled = round($tax->getAmountDue() - $left, 2) < PaymentAllocationService::SETTLED_TOLERANCE;
+                        $tax->status = $settled ? 'paid' : 'partial';
+                    } else {
+                        $tax->paid_at = null;
+                        $tax->transaction_id = null;
+                    }
+
+                    // An open bill needs a code the member can quote again.
+                    // MANUAL marks a payment assigned by hand and was never one.
+                    if ($tax->status !== 'paid') {
+                        $tax->taxCodes()->where('status', 'used')->where('code', '!=', 'MANUAL')->update([
+                            'status' => 'active',
+                            'used_at' => null,
+                        ]);
+                    }
+
+                    $change['taken_off'] = $takenOff;
+                    $change['moved'] = $moved;
+                    $change['left'] = $left;
+                }
 
                 // If marking as paid, set payment date and deactivate tax codes
                 if ($validated['status'] === 'paid' && $oldStatus !== 'paid') {
-                    $delta = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                    // What is due, so a part waived is not recorded as paid.
+                    $delta = round($tax->getAmountDue() - (float) ($tax->amount_paid ?? 0), 2);
 
                     $tax->paid_at = Carbon::now();
-                    $tax->amount_paid = $tax->amount_owed;
+                    $tax->amount_paid = max((float) ($tax->amount_paid ?? 0), $tax->getAmountDue());
 
                     // Same reason as markPaid(): keep amount_paid and the
                     // payments recorded against it in step.
@@ -3133,7 +3537,7 @@ class TaxController extends Controller
                             'character_id' => (int) $tax->character_id,
                             'amount' => $delta,
                             'source' => PaymentAllocation::SOURCE_MANUAL,
-                            'allocated_by' => auth()->user()->main_character_id ?? auth()->id(),
+                            'allocated_by' => auth()->user()->main_character_id ?: auth()->id(),
                             'notes' => "Status changed to paid by {$userName}",
                             'allocated_at' => Carbon::now(),
                         ]);
@@ -3151,21 +3555,76 @@ class TaxController extends Controller
                     ]);
                 }
 
-                return $oldStatus;
+                return ['new' => $tax->status] + $change;
             });
+
+            if ($change['refused']) {
+                return response()->json([
+                    'status' => 'error',
+                    'message' => trans('mining-manager::taxes.status_keeps_unrecorded_money', [
+                        'amount' => number_format($change['left'], 0),
+                        'status' => ucfirst($change['old']),
+                    ]),
+                ], 422);
+            }
 
             Log::info('Tax status updated', [
                 'tax_id' => $id,
-                'old_status' => $oldStatus,
-                'new_status' => $validated['status'],
+                'old_status' => $change['old'],
+                'asked_for' => $validated['status'],
+                'new_status' => $change['new'],
+                'taken_off' => $change['taken_off'],
+                'moved_to_balance' => $change['moved'],
+                'left_on_bill' => $change['left'],
                 'updated_by' => auth()->user()->name,
             ]);
 
+            $message = trans('mining-manager::taxes.status_updated');
+
+            $parts = [];
+
+            if ($change['taken_off'] > 0) {
+                $parts[] = trans('mining-manager::taxes.status_updated_taken_off', [
+                    'taken_off' => number_format($change['taken_off'], 0),
+                ]);
+            }
+
+            if ($change['moved'] > 0 && $change['let_off']) {
+                $parts[] = $this->letOffMovedMessage($change['moved']);
+            } elseif ($change['moved'] > 0) {
+                $autoMatch = (bool) ($this->settingsService->getPaymentSettings()['auto_match_payments'] ?? true);
+                $parts[] = trans($autoMatch
+                    ? 'mining-manager::taxes.status_updated_moved_to_balance'
+                    : 'mining-manager::taxes.status_updated_moved_to_balance_no_auto_match', [
+                    'moved' => number_format($change['moved'], 0),
+                ]);
+            }
+
+            if ($change['left'] > 0 && $change['let_off']) {
+                $parts[] = trans('mining-manager::taxes.let_off_money_stays', [
+                    'left' => number_format($change['left'], 0),
+                ]);
+            } elseif ($change['left'] > 0) {
+                $parts[] = trans('mining-manager::taxes.status_updated_money_stays', [
+                    'left' => number_format($change['left'], 0),
+                    'status' => ucfirst($change['new']),
+                ]);
+            }
+
+            if (!empty($parts)) {
+                $message = implode(' ', $parts);
+            }
+
             return response()->json([
                 'status' => 'success',
-                'message' => trans('mining-manager::taxes.status_updated'),
+                'message' => $message,
             ]);
 
+        } catch (\DomainException $e) {
+            return response()->json([
+                'status' => 'error',
+                'message' => $e->getMessage(),
+            ], 422);
         } catch (\Exception $e) {
             Log::error('Tax status update error: ' . $e->getMessage());
 
@@ -3280,6 +3739,7 @@ class TaxController extends Controller
                         'status' => $tax->status,
                         'due_date' => $tax->due_date ? Carbon::parse($tax->due_date)->format('Y-m-d') : null,
                         'paid_at' => $tax->paid_at ? Carbon::parse($tax->paid_at)->format('Y-m-d') : null,
+                        'waived' => $tax->getWrittenOffAmount(),
                     ];
                 });
 
@@ -3301,7 +3761,9 @@ class TaxController extends Controller
                 $file = fopen('php://output', 'w');
 
                 // Headers
-                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At']);
+                // Waived goes last, so a script reading the older columns by
+                // position still finds them where they were.
+                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At', 'Waived']);
 
                 // Data rows
                 foreach ($taxes as $tax) {
@@ -3315,6 +3777,7 @@ class TaxController extends Controller
                         $tax->status,
                         $tax->due_date,
                         $tax->paid_at,
+                        $tax->getWrittenOffAmount(),
                     ]);
                 }
 
@@ -3371,6 +3834,7 @@ class TaxController extends Controller
                         'status' => $tax->status,
                         'due_date' => $tax->due_date ? Carbon::parse($tax->due_date)->format('Y-m-d') : null,
                         'paid_at' => $tax->paid_at ? Carbon::parse($tax->paid_at)->format('Y-m-d') : null,
+                        'waived' => $tax->getWrittenOffAmount(),
                     ];
                 });
 
@@ -3391,7 +3855,9 @@ class TaxController extends Controller
             $callback = function() use ($taxes) {
                 $file = fopen('php://output', 'w');
 
-                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At']);
+                // Waived goes last, so a script reading the older columns by
+                // position still finds them where they were.
+                fputcsv($file, ['Character', 'Period', 'Period Type', 'Month', 'Amount Owed', 'Amount Paid', 'Status', 'Due Date', 'Paid At', 'Waived']);
 
                 foreach ($taxes as $tax) {
                     fputcsv($file, [
@@ -3404,6 +3870,7 @@ class TaxController extends Controller
                         $tax->status,
                         $tax->due_date,
                         $tax->paid_at,
+                        $tax->getWrittenOffAmount(),
                     ]);
                 }
 
@@ -3448,7 +3915,13 @@ class TaxController extends Controller
             $receipt .= "Character: " . app(\MiningManager\Services\Character\CharacterNames::class)->nameOrId($tax->character_id) . "\n";
             $receipt .= "Period: " . ($tax->formatted_period ?? Carbon::parse($tax->month)->format('F Y')) . "\n";
             $receipt .= "Amount Owed: " . number_format($tax->amount_owed, 2) . " ISK\n";
+            if ($tax->isPartWaived()) {
+                $receipt .= "Waived: " . number_format($tax->getPartWaived(), 2) . " ISK (" . $tax->getPartWaivedShare() . "%)\n";
+            }
             $receipt .= "Amount Paid: " . number_format($tax->amount_paid ?? 0, 2) . " ISK\n";
+            if ($tax->isPartWaived() && in_array($tax->status, MiningTax::OUTSTANDING_STATUSES, true)) {
+                $receipt .= "Left to Pay: " . number_format($tax->getRemainingBalance(), 2) . " ISK\n";
+            }
             $receipt .= "Status: " . strtoupper($tax->status) . "\n";
             $receipt .= "Due Date: " . ($tax->due_date ?? 'N/A') . "\n";
             $receipt .= "Paid At: " . ($tax->paid_at ?? 'N/A') . "\n";

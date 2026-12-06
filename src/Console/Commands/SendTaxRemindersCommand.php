@@ -232,7 +232,9 @@ class SendTaxRemindersCommand extends Command
                             return false;
                         }
 
-                        $owed = (float) $t->amount_owed;
+                        // Of what is due, so a part waived does not count as
+                        // unpaid.
+                        $owed = $t->getAmountDue();
 
                         if ($owed <= 0) {
                             return false;
@@ -265,7 +267,7 @@ class SendTaxRemindersCommand extends Command
                         (float) $totalOwed,
                         $dueDate,
                         $daysOverdueForChar,
-                        ['credit_applied' => $creditApplied]
+                        ['credit_applied' => $creditApplied] + NotificationService::partWaivedContext($taxes)
                     );
 
                     if ($result) {
@@ -312,7 +314,7 @@ class SendTaxRemindersCommand extends Command
                         (float) $totalOwed,
                         $dueDate,
                         $daysRemaining,
-                        ['credit_applied' => $creditApplied]
+                        ['credit_applied' => $creditApplied] + NotificationService::partWaivedContext($taxes)
                     );
 
                     if ($result) {

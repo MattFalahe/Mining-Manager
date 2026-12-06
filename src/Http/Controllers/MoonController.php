@@ -100,7 +100,11 @@ class MoonController extends Controller
             MoonExtraction::whereIn('id', $readyCandidates)->update(['status' => 'ready']);
         }
 
-        $query = MoonExtraction::with(['structure', 'corporation']);
+        // A cancelled pull stays in the database, with the times it was
+        // planned for, and in its moon's own history. Listed here it reads as
+        // one still on its way, next to the pull that replaced it.
+        $query = MoonExtraction::with(['structure', 'corporation'])
+            ->where('status', '!=', 'cancelled');
 
         if ($status !== 'all') {
             // Map 'completed' filter to actual database statuses
@@ -233,6 +237,11 @@ class MoonController extends Controller
         $unstableStart = $extraction->getUnstableStartTime();
         if ($unstableStart && $unstableStart > Carbon::now()) {
             $timeUntilUnstable = Carbon::now()->diffInHours($unstableStart);
+        }
+
+        // A cancelled pull keeps its old times, and nothing is coming.
+        if ($extraction->status === 'cancelled') {
+            $timeUntilArrival = $timeUntilDecay = $timeUntilUnstable = null;
         }
 
         // Load extraction history for this structure.
@@ -597,7 +606,10 @@ class MoonController extends Controller
             $data['average_value'] = $count > 0 ? $totalValue / $count : 0;
         }
 
-        return view('mining-manager::moon.compositions', compact('moonData'));
+        return view('mining-manager::moon.compositions', [
+            'moonData' => $moonData,
+            'canExportMoons' => MoonExportController::allowed() && $this->dataExportIsAllowed(),
+        ]);
     }
 
     /**
@@ -1454,7 +1466,7 @@ class MoonController extends Controller
             }
 
             // Get the reporting character
-            $characterId = auth()->user()->main_character_id ?? auth()->user()->id;
+            $characterId = auth()->user()->main_character_id ?: auth()->user()->id;
             $characterName = DB::table('character_infos')
                 ->where('character_id', $characterId)
                 ->value('name') ?? 'Unknown';

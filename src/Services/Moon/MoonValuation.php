@@ -177,11 +177,28 @@ class MoonValuation
      */
     public function value(array $ores, int $days, float $yieldBonus = 0.0): array
     {
-        $this->prepare(array_keys($ores));
-
         $share = (float) array_sum($ores);
         $yieldFactor = 1 + max(0.0, $yieldBonus) / 100;
         $volume = (int) round(MoonChunkModel::volume($share, $days) * $yieldFactor);
+
+        return [
+            'share' => $share,
+            'rate' => (int) round(MoonChunkModel::ratePerHour($share) * $yieldFactor),
+        ] + $this->valueOfVolume($ores, $volume);
+    }
+
+    /**
+     * Value a chunk of a known size: each ore takes its share of $volume.
+     *
+     * value() works the size out from the chunk model. A chunk that really
+     * arrived has its size on record, so a projection from one starts here.
+     *
+     * @param array<int, float> $ores ore type => share of the chunk
+     * @return array{volume: int, raw: float, refined: float, ores: array, unpriced: string[], unpriced_materials: string[]}
+     */
+    public function valueOfVolume(array $ores, int $volume): array
+    {
+        $this->prepare(array_keys($ores));
 
         $lines = [];
         $raw = 0.0;
@@ -228,8 +245,6 @@ class MoonValuation
         }
 
         return [
-            'share' => $share,
-            'rate' => (int) round(MoonChunkModel::ratePerHour($share) * $yieldFactor),
             'volume' => $volume,
             'raw' => $raw,
             'refined' => $refined,
@@ -237,6 +252,48 @@ class MoonValuation
             'unpriced' => $unpriced,
             'unpriced_materials' => array_values($unpricedMaterials),
         ];
+    }
+
+    /**
+     * What ore lines from value() reprocess into, at the Pricing tab's
+     * refining efficiency: the same arithmetic as their refined value, so the
+     * two always agree.
+     *
+     * @param array<int, array{type_id: int, quantity: float|int}> $lines
+     * @return array<int, array{type_id: int, name: string, quantity: float, value: float}> material type => line
+     */
+    public function materials(array $lines): array
+    {
+        $this->prepare(array_column($lines, 'type_id'));
+        $efficiency = $this->refiningEfficiency();
+
+        $amounts = [];
+        foreach ($lines as $line) {
+            $typeId = (int) $line['type_id'];
+            $portions = (float) $line['quantity'] / ($this->portions[$typeId] ?? 100);
+            foreach ($this->yields[$typeId] ?? [] as $materialId => $perPortion) {
+                $amounts[(int) $materialId] = ($amounts[(int) $materialId] ?? 0.0) + $portions * $perPortion * $efficiency;
+            }
+        }
+
+        $missing = array_diff(array_keys($amounts), array_keys($this->names));
+        if ($missing) {
+            foreach ($this->loadTypes(array_values($missing)) as $type) {
+                $this->names[(int) $type->typeID] = (string) $type->typeName;
+            }
+        }
+
+        $materials = [];
+        foreach ($amounts as $materialId => $amount) {
+            $materials[$materialId] = [
+                'type_id' => $materialId,
+                'name' => $this->names[$materialId] ?? ('Type ' . $materialId),
+                'quantity' => $amount,
+                'value' => $amount * ($this->materialPrices[$materialId] ?? 0.0),
+            ];
+        }
+
+        return $materials;
     }
 
     /**

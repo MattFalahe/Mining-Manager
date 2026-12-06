@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.analytics'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     .moon-stat-card {
         border-radius: 10px;
@@ -98,10 +98,47 @@
                             <input type="radio" name="view_mode" value="extraction" {{ ($viewMode ?? 'monthly') === 'extraction' ? 'checked' : '' }} onchange="toggleExtractionPicker()">
                             <i class="fas fa-crosshairs"></i> {{ trans('mining-manager::analytics.per_extraction') }}
                         </label>
+                        <label class="btn btn-outline-primary {{ ($viewMode ?? 'monthly') === 'timezones' ? 'active' : '' }}">
+                            <input type="radio" name="view_mode" value="timezones" {{ ($viewMode ?? 'monthly') === 'timezones' ? 'checked' : '' }} onchange="this.form.submit()">
+                            <i class="fas fa-globe"></i> {{ trans(($tzSplit ?? true) ? 'mining-manager::analytics.by_timezone' : 'mining-manager::analytics.chunk_history') }}
+                        </label>
                     </div>
 
+                    {{-- Grouping and range (By Timezone). A cycle belongs to a
+                         blueprint, so grouping by cycle swaps the months for
+                         the blueprint picker. --}}
+                    @if(($viewMode ?? 'monthly') === 'timezones')
+                        <div class="form-group mr-3 mb-2 tz-control">
+                            <label class="mr-2" for="tz-group-by">Group by:</label>
+                            <select name="group_by" id="tz-group-by" class="form-control" onchange="this.form.submit()">
+                                <option value="month" {{ ($tzGroupBy ?? 'month') === 'month' ? 'selected' : '' }}>Month</option>
+                                <option value="week" {{ ($tzGroupBy ?? 'month') === 'week' ? 'selected' : '' }}>Week</option>
+                                <option value="cycle" {{ ($tzGroupBy ?? 'month') === 'cycle' ? 'selected' : '' }}>Blueprint cycle</option>
+                            </select>
+                        </div>
+                        @if(($tzGroupBy ?? 'month') === 'cycle')
+                            <div class="form-group mr-3 mb-2 tz-control">
+                                <label class="mr-2" for="tz-blueprint">Blueprint:</label>
+                                <select name="blueprint_id" id="tz-blueprint" class="form-control" onchange="this.form.submit()">
+                                    @forelse($tzBlueprints ?? [] as $bp)
+                                        <option value="{{ $bp['id'] }}" {{ ($tzBlueprintId ?? null) === $bp['id'] ? 'selected' : '' }}>{{ $bp['name'] }}</option>
+                                    @empty
+                                        <option value="">No blueprints yet</option>
+                                    @endforelse
+                                </select>
+                            </div>
+                        @else
+                            <div class="form-group mr-3 mb-2 tz-control">
+                                <label class="mr-2" for="tz-from">From:</label>
+                                <input type="month" name="from" id="tz-from" class="form-control mr-2" value="{{ $tzFrom->format('Y-m') }}" onchange="this.form.submit()">
+                                <label class="mr-2" for="tz-to">to:</label>
+                                <input type="month" name="to" id="tz-to" class="form-control" value="{{ $tzTo->format('Y-m') }}" onchange="this.form.submit()">
+                            </div>
+                        @endif
+                    @endif
+
                     {{-- Month Picker (monthly mode) --}}
-                    <div id="monthPicker" class="form-group mr-3 mb-2" style="{{ ($viewMode ?? 'monthly') === 'extraction' ? 'display:none' : '' }}">
+                    <div id="monthPicker" class="form-group mr-3 mb-2" style="{{ ($viewMode ?? 'monthly') !== 'monthly' ? 'display:none' : '' }}">
                         <label class="mr-2">{{ trans('mining-manager::analytics.month') }}:</label>
                         <input type="month" name="month" class="form-control" value="{{ ($month ?? now())->format('Y-m') }}" onchange="this.form.submit()">
                     </div>
@@ -140,6 +177,10 @@
         'popularity' => $popularity ?? collect(),
         'orePopularity' => $orePopularity ?? collect(),
     ])
+@elseif(($viewMode ?? 'monthly') === 'timezones')
+    @include('mining-manager::analytics.partials.moon-timezones', [
+        'data' => $timezoneData ?? null,
+    ])
 @elseif(isset($extractionData) && $extractionData)
     @include('mining-manager::analytics.partials.moon-extraction', [
         'data' => $extractionData,
@@ -172,6 +213,7 @@ function toggleExtractionPicker() {
     // month field.
     document.getElementById('monthPicker').style.display = 'none';
     document.getElementById('extractionPicker').style.display = '';
+    document.querySelectorAll('.tz-control').forEach(el => { el.style.display = 'none'; });
 }
 </script>
 @endpush

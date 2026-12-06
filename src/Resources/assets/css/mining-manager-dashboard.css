@@ -1889,8 +1889,11 @@
 }
 
 @media (max-width: 767px) {
-    /* Info boxes stack on mobile */
-    .info-box {
+    /* Info boxes stack on mobile. Scoped like the flex rule they undo, which
+       would otherwise win and leave the full-width icon no room for the text. */
+    .info-box,
+    .mining-dashboard .info-box,
+    .mining-manager-wrapper .info-box {
         display: block;
         text-align: center;
     }

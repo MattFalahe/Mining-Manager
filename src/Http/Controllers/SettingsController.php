@@ -1160,9 +1160,8 @@ class SettingsController extends Controller
             // readout + deep-link instead. The local manager_core_market
             // setting is kept for the auto-subscribe call below (it's just
             // the bootstrap default — MC's preference wins on read).
-            // manager_core_variant dropped entirely; hardcoded to 'min' in
-            // CachePriceDataCommand because that's the only variant that
-            // makes sense for tax + payout (lowest sell = real buy price).
+            // manager_core_variant dropped entirely: each side is read at its
+            // best order, the lowest sell and the highest buy.
 
             // Refining settings
             'refining_efficiency' => 'required|numeric|min:0|max:100',
@@ -1371,6 +1370,8 @@ class SettingsController extends Controller
             'enable_events' => 'nullable|boolean',
             'allow_event_creation' => 'nullable|boolean',
             'enable_moon_tracking' => 'nullable|boolean',
+            'enable_moon_timezones' => 'nullable|boolean',
+            'moon_timezones' => 'nullable|array',
             'allow_member_leaderboard' => 'nullable|boolean',
             'show_character_names' => 'nullable|boolean',
             'allow_export_data' => 'nullable|boolean',
@@ -1385,7 +1386,21 @@ class SettingsController extends Controller
             return redirect()->back()
                 ->withErrors($validator)
                 ->withInput()
-                ->with('error', 'Validation failed. Please check your inputs.');
+                ->with('error', 'Validation failed. Please check your inputs.')
+                ->withFragment('features');
+        }
+
+        // Checked whether the split is on or off, so switching it back on
+        // never finds a list that was saved broken while nobody was looking.
+        [$timezones, $timezoneErrors] = \MiningManager\Services\Moon\TimezoneWindows::validate(
+            (array) $request->input('moon_timezones', [])
+        );
+        if ($timezoneErrors) {
+            return redirect()->back()
+                ->withErrors(['moon_timezones' => $timezoneErrors])
+                ->withInput()
+                ->with('error', 'Validation failed. Please check your inputs.')
+                ->withFragment('features');
         }
 
         try {
@@ -1405,6 +1420,8 @@ class SettingsController extends Controller
 
                 // Moon mining
                 'enable_moon_tracking' => $request->has('enable_moon_tracking'),
+                'enable_moon_timezones' => $request->has('enable_moon_timezones'),
+                'moon_timezones' => $timezones,
                 'theft_overdue_days' => (int) $data['theft_overdue_days'],
 
                 // Permissions & access
@@ -1427,7 +1444,8 @@ class SettingsController extends Controller
             $this->clearSettingsCache();
 
             return redirect()->route('mining-manager.settings.index')
-                ->with('success', 'Feature settings updated successfully');
+                ->with('success', 'Feature settings updated successfully')
+                ->withFragment('features');
         } catch (\Exception $e) {
             return redirect()->back()
                 ->withInput()
@@ -1613,13 +1631,17 @@ class SettingsController extends Controller
      * / Dev branch / Unknown" pill. Cached 6h on the service side so
      * each Help visit doesn't hit Packagist.
      *
+     * `$ecosystem` says which partner plugins are installed, found the way
+     * the features that use them find them, with no HTTP.
+     *
      * @return \Illuminate\View\View
      */
     public function help()
     {
         $versionStatus = app(\MiningManager\Services\VersionChecker::class)->getStatus();
+        $ecosystem = \MiningManager\Services\Ecosystem\PluginStatus::forHelp();
 
-        return view('mining-manager::help.index', compact('versionStatus'));
+        return view('mining-manager::help.index', compact('versionStatus', 'ecosystem'));
     }
 
     /**
@@ -1742,6 +1764,7 @@ class SettingsController extends Controller
             $data['notify_tax_outstanding_digest'] = $request->boolean('notify_tax_outstanding_digest');
             $data['notify_price_provider'] = $request->boolean('notify_price_provider');
             $data['notify_moon_scan_missing'] = $request->boolean('notify_moon_scan_missing');
+            $data['notify_plugin_health'] = $request->boolean('notify_plugin_health');
             $data['notify_extraction_at_risk'] = $request->boolean('notify_extraction_at_risk');
             $data['notify_extraction_lost'] = $request->boolean('notify_extraction_lost');
             $data['notify_metenox_cargo_full'] = $request->boolean('notify_metenox_cargo_full');
@@ -1825,6 +1848,7 @@ class SettingsController extends Controller
             $data['notify_tax_outstanding_digest'] = $request->boolean('notify_tax_outstanding_digest');
             $data['notify_price_provider'] = $request->boolean('notify_price_provider');
             $data['notify_moon_scan_missing'] = $request->boolean('notify_moon_scan_missing');
+            $data['notify_plugin_health'] = $request->boolean('notify_plugin_health');
             $data['notify_extraction_at_risk'] = $request->boolean('notify_extraction_at_risk');
             $data['notify_extraction_lost'] = $request->boolean('notify_extraction_lost');
             $data['notify_metenox_cargo_full'] = $request->boolean('notify_metenox_cargo_full');
@@ -2013,6 +2037,7 @@ class SettingsController extends Controller
             'notify_tax_outstanding_digest' => 'nullable|boolean',
             'notify_price_provider' => 'nullable|boolean',
             'notify_moon_scan_missing' => 'nullable|boolean',
+            'notify_plugin_health' => 'nullable|boolean',
             'notify_extraction_at_risk' => ['nullable', 'boolean', $crossPluginRule],
             'notify_extraction_lost' => ['nullable', 'boolean', $crossPluginRule],
             'notify_metenox_cargo_full' => 'nullable|boolean',

@@ -122,10 +122,13 @@ class DashboardMetricsService
     public function getTaxMetrics(): array
     {
         $thisMonth = Carbon::now()->startOfMonth();
+        // Nothing is paid on unpaid or overdue bills, so what they still owe
+        // is the bill less any part waived.
+        $due = MiningTax::amountDueSql();
 
         $stats = MiningTax::selectRaw("
-            COALESCE(SUM(CASE WHEN status = 'unpaid' THEN amount_owed ELSE 0 END), 0) as total_unpaid,
-            COALESCE(SUM(CASE WHEN status = 'overdue' THEN amount_owed ELSE 0 END), 0) as total_overdue,
+            COALESCE(SUM(CASE WHEN status = 'unpaid' THEN {$due} ELSE 0 END), 0) as total_unpaid,
+            COALESCE(SUM(CASE WHEN status = 'overdue' THEN {$due} ELSE 0 END), 0) as total_overdue,
             COALESCE(SUM(CASE WHEN status = 'paid' AND paid_at >= ? THEN amount_paid ELSE 0 END), 0) as paid_this_month,
             COUNT(CASE WHEN status = 'unpaid' THEN 1 END) as unpaid_count,
             COUNT(CASE WHEN status = 'overdue' THEN 1 END) as overdue_count
@@ -216,33 +219,6 @@ class DashboardMetricsService
     }
 
     /**
-     * Get mining chart data for dashboard.
-     *
-     * @param Carbon $startDate
-     * @param Carbon $endDate
-     * @return array
-     */
-    public function getMiningChartData(Carbon $startDate, Carbon $endDate): array
-    {
-        $cacheKey = "mining-manager:dashboard:chart-data:{$startDate->format('Ymd')}:{$endDate->format('Ymd')}";
-        $cacheDuration = config('mining-manager.performance.query_cache_duration', 15);
-
-        return Cache::remember($cacheKey, now()->addMinutes($cacheDuration), function () use ($startDate, $endDate) {
-            $dailyData = MiningLedgerDailySummary::whereBetween('date', [$startDate, $endDate])
-                ->selectRaw('date, SUM(total_value) as value, SUM(total_quantity) as total_quantity, COUNT(DISTINCT character_id) as unique_miners')
-                ->groupBy('date')
-                ->orderBy('date')
-                ->get();
-
-            return [
-                'labels' => $dailyData->pluck('date')->map(fn($date) => Carbon::parse($date)->format('M d'))->toArray(),
-                'quantity' => $dailyData->pluck('total_quantity')->toArray(),
-                'miners' => $dailyData->pluck('unique_miners')->toArray(),
-            ];
-        });
-    }
-
-    /**
      * Get recent mining activity.
      *
      * @param int $limit
@@ -322,20 +298,5 @@ class DashboardMetricsService
         }
 
         return (($current - $previous) / $previous) * 100;
-    }
-
-    /**
-     * Clear dashboard cache.
-     *
-     * @return void
-     */
-    public function clearCache(): void
-    {
-        try {
-            Cache::tags(['mining-manager', 'dashboard'])->flush();
-        } catch (\BadMethodCallException $e) {
-            // Fallback for cache drivers that don't support tags
-            Cache::flush();
-        }
     }
 }

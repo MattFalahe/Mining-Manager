@@ -359,6 +359,18 @@ class ScheduleSeeder extends AbstractScheduleSeeder
                 'ping_before' => null,
                 'ping_after' => null,
             ],
+            // Plugin Health report. Checks daily, sends only when the list
+            // changed or weekly while something is outstanding. After the
+            // night's tax run, so a webhook that refused it shows the same
+            // morning, and off the hour to keep clear of other plugins.
+            [
+                'command' => 'mining-manager:plugin-health',
+                'expression' => '43 4 * * *',
+                'allow_overlap' => false,
+                'allow_maintenance' => false,
+                'ping_before' => null,
+                'ping_after' => null,
+            ],
         ];
     }
 

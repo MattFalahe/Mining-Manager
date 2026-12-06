@@ -4,8 +4,8 @@
 @section('page_header', trans('mining-manager::menu.tax_management'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/tax-management.css') }}">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/tax-management.css') }}?v=2">
 @endpush
 
 @section('full')
@@ -116,13 +116,16 @@
                                     <span class="info-box-text">{{ trans('mining-manager::taxes.current_balance') }}</span>
                                     <span class="info-box-number">{{ number_format($currentTax ? $currentTax->getRemainingBalance() : 0, 2) }}</span>
                                     <small>
-                                        @if($currentTax && $currentTax->status !== 'paid' && (float) $currentTax->amount_paid > 0)
+                                        @if($currentTax && $currentTax->status !== 'paid' && ((float) $currentTax->amount_paid > 0 || $currentTax->isPartWaived()))
                                             {{ trans('mining-manager::taxes.left_of_billed', ['owed' => number_format($currentTax->amount_owed, 2), 'period' => $currentTax->formatted_period]) }}
                                         @else
                                             ISK {{ trans('mining-manager::taxes.for') }}
                                             {{ $currentTax ? $currentTax->formatted_period : ($currentPeriodLabel ?? now()->format('F Y')) }}
                                         @endif
                                     </small>
+                                    @if($currentTax && $currentTax->isPartWaived())
+                                        <small class="d-block">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $currentTax->getPartWaivedShare(), 'amount' => number_format($currentTax->getPartWaived(), 2)]) }}</small>
+                                    @endif
                                 </div>
                             </div>
                         </div>
@@ -292,8 +295,11 @@
                                                 <td>{{ $unpaidTax->formatted_period }}</td>
                                                 <td class="text-right">
                                                     {{ number_format($unpaidTax->getRemainingBalance(), 2) }} ISK
-                                                    @if((float) $unpaidTax->amount_paid > 0)
+                                                    @if((float) $unpaidTax->amount_paid > 0 || $unpaidTax->isPartWaived())
                                                         <br><small class="text-muted">of {{ number_format($unpaidTax->amount_owed, 2) }}</small>
+                                                    @endif
+                                                    @if($unpaidTax->isPartWaived())
+                                                        <br><small class="text-muted">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $unpaidTax->getPartWaivedShare(), 'amount' => number_format($unpaidTax->getPartWaived(), 2)]) }}</small>
                                                     @endif
                                                 </td>
                                                 <td>
@@ -349,6 +355,32 @@
                         Reduced tax from active mining events has already been subtracted from your tax bill below.
                         Per-ore savings are shown in the breakdown table.
                     </small>
+                </div>
+            </div>
+        </div>
+    </div>
+    @endif
+
+    {{-- WAIVED TAX BANNER: everything let off on the account's bills, and what is left on the ones still collected --}}
+    @php
+        $waivedBills = $waivedBills ?? collect();
+        $waivedTotal = $waivedBills->sum(fn ($bill) => $bill->getWrittenOffAmount());
+        $waivedOpenBills = $waivedBills->filter(fn ($bill) => $bill->isPartWaived() && in_array($bill->status, \MiningManager\Models\MiningTax::OUTSTANDING_STATUSES, true));
+    @endphp
+    @if($waivedBills->isNotEmpty())
+    <div class="row">
+        <div class="col-12">
+            <div class="alert alert-info d-flex align-items-center" role="alert">
+                <i class="fas fa-hand-holding-usd fa-2x mr-3"></i>
+                <div>
+                    <strong>{{ trans('mining-manager::taxes.banner_waived_title') }}</strong>
+                    <span class="h5 mb-0 ml-2">{{ number_format($waivedTotal, 0) }} ISK</span>
+                    <small class="ml-1">{{ trans_choice('mining-manager::taxes.banner_waived_bills', $waivedBills->count(), ['count' => $waivedBills->count()]) }}</small>
+                    @foreach($waivedOpenBills as $waivedBill)
+                        <br>{{ trans('mining-manager::taxes.banner_waived_open', ['period' => $waivedBill->formatted_period, 'share' => $waivedBill->getPartWaivedShare(), 'amount' => number_format($waivedBill->getPartWaived(), 0), 'left' => number_format($waivedBill->getRemainingBalance(), 0)]) }}
+                    @endforeach
+                    <br>
+                    <small class="text-muted">{{ trans('mining-manager::taxes.banner_waived_note') }}</small>
                 </div>
             </div>
         </div>
@@ -582,10 +614,16 @@
                                     </td>
                                     <td class="text-right">
                                         {{ number_format($tax->amount_paid, 2) }} ISK
-                                        @if($tax->amount_paid > 0 && $tax->amount_paid < $tax->amount_owed)
-                                            @php $paidShare = ($tax->amount_paid / $tax->amount_owed) * 100; @endphp
+                                        @if($tax->amount_paid > 0 && (float) $tax->amount_paid < $tax->getAmountDue())
+                                            {{-- Of what is due, so a part waived does not read as unpaid. --}}
+                                            @php $paidShare = $tax->getPaymentPercentage(); @endphp
                                             {{-- A token payment rounds to 0.0%, which reads as nothing paid. --}}
                                             <br><small class="text-warning">({{ $paidShare < 0.1 ? '<0.1' : number_format($paidShare, 1) }}%)</small>
+                                        @endif
+                                        @if($tax->isWrittenOff())
+                                            <br><small class="text-muted">{{ trans('mining-manager::taxes.amount_waived', ['amount' => number_format($tax->getWrittenOffAmount(), 2)]) }}</small>
+                                        @elseif($tax->isPartWaived())
+                                            <br><small class="text-muted">{{ trans('mining-manager::taxes.part_waived_line', ['share' => $tax->getPartWaivedShare(), 'amount' => number_format($tax->getPartWaived(), 2)]) }}</small>
                                         @endif
                                     </td>
                                     @php $leftToPay = in_array($tax->status, \MiningManager\Models\MiningTax::OUTSTANDING_STATUSES) ? $tax->getRemainingBalance() : 0; @endphp
@@ -775,6 +813,7 @@ $('.download-receipt').on('click', function() {
         ->map(fn($group) => [
             'owed' => $group->sum('amount_owed'),
             'paid' => $group->sum('amount_paid'),
+            'waived' => $group->sum(fn($t) => $t->getWrittenOffAmount()),
         ]);
 
     // Build complete 12-month timeline with zeros for missing months
@@ -786,6 +825,7 @@ $('.download-receipt').on('click', function() {
             'label' => $m->format('M Y'),
             'owed'  => $monthlyTotals->get($key)['owed'] ?? 0,
             'paid'  => $monthlyTotals->get($key)['paid'] ?? 0,
+            'waived' => $monthlyTotals->get($key)['waived'] ?? 0,
         ]);
     }
 @endphp
@@ -807,6 +847,15 @@ const taxTrendData = {
             data: @json($chartData->pluck('paid')->values()),
             borderColor: 'rgba(0, 210, 255, 1)',
             backgroundColor: 'rgba(0, 210, 255, 0.2)',
+            borderWidth: 2,
+            fill: true,
+            tension: 0.4
+        },
+        {
+            label: '{{ trans("mining-manager::taxes.amount_waived_label") }}',
+            data: @json($chartData->pluck('waived')->values()),
+            borderColor: 'rgba(160, 160, 160, 1)',
+            backgroundColor: 'rgba(160, 160, 160, 0.2)',
             borderWidth: 2,
             fill: true,
             tension: 0.4

@@ -6,6 +6,8 @@ use Illuminate\Http\Request;
 use Seat\Web\Http\Controllers\Controller;
 use MiningManager\Services\Analytics\MiningAnalyticsService;
 use MiningManager\Services\Moon\MoonAnalyticsService;
+use MiningManager\Services\Moon\TimezoneHistory;
+use MiningManager\Services\Moon\TimezoneWindows;
 use MiningManager\Models\MiningLedger;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -790,15 +792,20 @@ class AnalyticsController extends Controller
     public function moons(Request $request)
     {
         $validated = $request->validate([
-            'view_mode' => 'nullable|in:monthly,extraction',
+            'view_mode' => 'nullable|in:monthly,extraction,timezones',
             'month' => 'nullable|date_format:Y-m',
             'extraction_id' => 'nullable|integer',
+            'group_by' => 'nullable|in:month,week,cycle',
+            'from' => 'nullable|date_format:Y-m',
+            'to' => 'nullable|date_format:Y-m',
+            'blueprint_id' => 'nullable|integer',
         ]);
 
         try {
             $moonService = app(MoonAnalyticsService::class);
 
             $viewMode = $request->input('view_mode', 'monthly');
+
             $month = $request->input('month')
                 ? Carbon::parse($request->input('month') . '-01')
                 : Carbon::now()->startOfMonth();
@@ -809,7 +816,15 @@ class AnalyticsController extends Controller
                 'viewMode' => $viewMode,
                 'month' => $month,
                 'availableExtractions' => $moonService->getAvailableExtractions($month),
+                // Names the By Timezone button, which stays when the split is
+                // switched off and then shows the same chunks in one column.
+                'tzSplit' => (bool) app(\MiningManager\Services\Configuration\SettingsManagerService::class)
+                    ->getSetting(TimezoneWindows::ENABLED_KEY, true),
             ];
+
+            if ($viewMode === 'timezones') {
+                return view('mining-manager::analytics.moons', $this->timezoneHistory($request) + $data);
+            }
 
             if ($viewMode === 'extraction' && $extractionId) {
                 $data['extractionData'] = $moonService->getExtractionUtilization((int) $extractionId);
@@ -827,6 +842,46 @@ class AnalyticsController extends Controller
             Log::error('Mining Manager: Analytics error: ' . $e->getMessage());
             return back()->with('error', 'An error occurred loading analytics data.');
         }
+    }
+
+    /**
+     * The By Timezone view: real chunks per timezone, by month, week or
+     * blueprint cycle, for the corporation the Moon Planner plans for.
+     */
+    protected function timezoneHistory(Request $request): array
+    {
+        $settings = app(\MiningManager\Services\Configuration\SettingsManagerService::class);
+        $history = app(TimezoneHistory::class);
+        $corporationId = $settings->getTaxProgramCorporationId();
+
+        $groupBy = $request->input('group_by', TimezoneHistory::GROUP_MONTH);
+        $to = $request->input('to')
+            ? Carbon::parse($request->input('to') . '-01')->endOfMonth()
+            : Carbon::now()->endOfMonth();
+        $from = $request->input('from')
+            ? Carbon::parse($request->input('from') . '-01')->startOfMonth()
+            : $to->copy()->subMonths(5)->startOfMonth();
+        if ($from->gt($to)) {
+            [$from, $to] = [$to->copy()->startOfMonth(), $from->copy()->endOfMonth()];
+        }
+
+        $blueprints = $corporationId ? $history->blueprints($corporationId) : [];
+        $blueprintId = (int) $request->input('blueprint_id');
+        if (!in_array($blueprintId, array_column($blueprints, 'id'), true)) {
+            $blueprintId = $blueprints[0]['id'] ?? null;
+        }
+
+        return [
+            'tzCorporationId' => $corporationId,
+            'tzGroupBy' => $groupBy,
+            'tzFrom' => $from,
+            'tzTo' => $to,
+            'tzBlueprints' => $blueprints,
+            'tzBlueprintId' => $blueprintId,
+            'timezoneData' => $corporationId
+                ? $history->build((int) $corporationId, $groupBy, $from, $to, $blueprintId)
+                : null,
+        ];
     }
 
     /**

@@ -753,6 +753,17 @@
 }
 
 /* ============================================
+   Notes inside alerts
+   ============================================ */
+/* The plugin's card grey for .text-muted all but vanishes on an alert's
+   coloured background. A note in an alert takes the alert's own text
+   colour instead, so it reads on every skin, light alerts included. */
+.mining-manager-wrapper .alert:not(.alert-mm) .text-muted {
+    color: inherit !important;
+    opacity: 0.85;
+}
+
+/* ============================================
    Print Styles
    ============================================ */
 @media print {

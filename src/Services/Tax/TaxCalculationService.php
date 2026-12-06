@@ -20,6 +20,12 @@ use MiningManager\Services\OreClassifier;
 class TaxCalculationService
 {
     /**
+     * Where announcePartPaidPastDue() got to: due dates before it have been
+     * looked at.
+     */
+    public const PART_PAID_OVERDUE_CHECKED_TO = 'tax.part_paid_overdue_checked_to';
+
+    /**
      * Settings manager service
      *
      * @var SettingsManagerService
@@ -438,35 +444,10 @@ class TaxCalculationService
                             Log::info("Mining Manager: applied " . number_format($creditApplied, 2) . " ISK of held credit to invoice {$newTax->id}");
                         }
 
-                        // B1a: announce on the cross-plugin event bus so other
-                        // plugins (Discord Pings, HR Manager, etc.) can react.
-                        // Topics handles publisher attribution and Discord
-                        // sanitization. Standalone-safe: when MC is not installed,
-                        // the class_exists guard makes this a complete no-op.
-                        if (class_exists(\ManagerCore\Topics::class)) {
-                            \ManagerCore\Topics::publish('mining.tax_created', [
-                                // One per bill. Manager Core's own key is the period and
-                                // the character, which two bills of a twice-monthly or
-                                // weekly month share, so the second could be taken for
-                                // a repeat of the first.
-                                'idempotency_key' => "tax_created:{$newTax->id}",
-                                'tax_id'         => $newTax->id,
-                                'character_id'   => $mainCharacterId,
-                                'period'         => $calendarMonth,            // calendar month the period starts in
-                                'period_type'    => $periodType,
-                                'period_start'   => $startDate->format('Y-m-d'),
-                                'period_end'     => $endDate->format('Y-m-d'),
-                                'amount_owed'    => round($combinedTaxAmount, 2),
-                                // Held credit can settle some or all of a bill as it is
-                                // raised, so what is left to pay is not always the bill.
-                                'amount_paid'    => round((float) $newTax->amount_paid, 2),
-                                'outstanding'    => $newTax->getRemainingBalance(),
-                                'status'         => $newTax->status,
-                                'due_date'       => $dueDate->format('Y-m-d'),
-                                'corporation_id' => null, // visibility scoping (subscriber may filter)
-                                'role_id'        => null,
-                            ]);
-                        }
+                        // Told to other plugins once this bill is committed,
+                        // so a subscriber never runs inside this transaction
+                        // or hears of a bill that was rolled back.
+                        ManagerCoreEvents::taxCreated($newTax);
                     }
 
                     $calculated++;
@@ -1054,7 +1035,62 @@ class TaxCalculationService
             Log::info("Mining Manager: Marked {$updated} taxes as overdue (ESI lag buffer: {$esiGraceHours}h)");
         }
 
+        $this->announcePartPaidPastDue($overdueThreshold);
+
         return $updated;
+    }
+
+    /**
+     * A part-paid bill stays partial past its due date, so it never turns
+     * overdue above. It is announced to Manager Core once as it passes the
+     * same point, with part_paid set.
+     *
+     * Each run looks at the due dates passed since the last one. The first
+     * run after the update only marks where it starts, so a bill already past
+     * its due date before then is never announced.
+     */
+    protected function announcePartPaidPastDue(Carbon $overdueThreshold): void
+    {
+        try {
+            $checkedTo = $this->settingsService->getSettingForCorporation(self::PART_PAID_OVERDUE_CHECKED_TO, null, null);
+            $this->settingsService->updateGlobalSetting(self::PART_PAID_OVERDUE_CHECKED_TO, $overdueThreshold->getTimestamp());
+
+            if (!is_numeric($checkedTo) || (int) $checkedTo <= 0) {
+                return;
+            }
+
+            $from = Carbon::createFromTimestamp((int) $checkedTo);
+            if ($from->gte($overdueThreshold)) {
+                return;
+            }
+
+            // A bill's due date, else the end of its period, as above. Bills
+            // with neither are older than this check can reach.
+            $bills = MiningTax::where('status', 'partial')
+                ->where(function ($q) use ($from, $overdueThreshold) {
+                    $q->where(function ($inner) use ($from, $overdueThreshold) {
+                        $inner->whereNotNull('due_date')
+                            ->where('due_date', '>=', $from)
+                            ->where('due_date', '<', $overdueThreshold);
+                    })->orWhere(function ($inner) use ($from, $overdueThreshold) {
+                        $inner->whereNull('due_date')
+                            ->whereNotNull('period_end')
+                            ->where('period_end', '>=', $from)
+                            ->where('period_end', '<', $overdueThreshold);
+                    });
+                })
+                ->get();
+
+            foreach ($bills as $bill) {
+                ManagerCoreEvents::taxOverdue($bill);
+            }
+
+            if ($bills->isNotEmpty()) {
+                Log::info("Mining Manager: {$bills->count()} part-paid bill(s) passed their due date");
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Mining Manager: could not look for part-paid bills past their due date: ' . $e->getMessage());
+        }
     }
 
     /**
@@ -1067,21 +1103,28 @@ class TaxCalculationService
     /**
      * Why a tax record must not have its amount rewritten, or null when it may.
      *
-     * Two things pin an invoice: a payment code, because that code is already in
-     * a member's hands and is what the wallet matcher looks for; and any money
+     * Three things pin an invoice: a payment code, because that code is already
+     * in a member's hands and is what the wallet matcher looks for; any money
      * received against it, because a changed total would silently re-open
-     * something that was settled.
+     * something that was settled; and being let off, because what was let off
+     * is the bill less what was paid, and would change with it.
      *
      * @return string|null
      */
     private function invoiceFreezeReason(MiningTax $tax): ?string
     {
-        if (in_array($tax->status, ['paid', 'partial'], true)) {
+        if (in_array($tax->status, InvoiceCoverage::issuedStatuses(), true)) {
             return 'status:' . $tax->status;
         }
 
         if ((float) $tax->amount_paid > 0) {
             return 'payment received';
+        }
+
+        // A share waived is a share of this bill as it stands. Recalculating
+        // it would move what the member was told they still owe.
+        if ($tax->isPartWaived()) {
+            return 'part waived';
         }
 
         // Any code, whatever its status. 'used' means it was redeemed, which is
@@ -1344,7 +1387,7 @@ class TaxCalculationService
             'total_owed' => $taxes->sum('amount_owed'),
             'total_paid' => $taxes->sum('amount_paid'),
             'outstanding' => $taxes->sum(function($tax) {
-                return $tax->amount_owed - $tax->amount_paid;
+                return $tax->getRemainingBalance();
             }),
             'count_unpaid' => $taxes->where('status', 'unpaid')->count(),
             'count_partial' => $taxes->where('status', 'partial')->count(),
@@ -1354,63 +1397,5 @@ class TaxCalculationService
         ];
 
         return $statistics;
-    }
-
-    /**
-     * Apply manual tax adjustment.
-     *
-     * @param int $taxId
-     * @param float $adjustmentAmount
-     * @param string $reason
-     * @return bool
-     */
-    public function applyTaxAdjustment(int $taxId, float $adjustmentAmount, string $reason): bool
-    {
-        try {
-            $tax = MiningTax::findOrFail($taxId);
-
-            $newAmount = round(max(0, $tax->amount_owed + $adjustmentAmount));
-
-            $tax->update([
-                'amount_owed' => $newAmount,
-                'notes' => ($tax->notes ? $tax->notes . "\n" : '') . 
-                          Carbon::now()->toDateTimeString() . " - Adjustment: " . 
-                          number_format($adjustmentAmount, 2) . " ISK. Reason: {$reason}",
-            ]);
-
-            Log::info("Mining Manager: Applied tax adjustment for tax {$taxId}: " . number_format($adjustmentAmount, 2) . " ISK");
-
-            return true;
-        } catch (\Exception $e) {
-            Log::error("Mining Manager: Error applying tax adjustment: " . $e->getMessage());
-            return false;
-        }
-    }
-
-    /**
-     * Waive tax for a character.
-     *
-     * @param int $taxId
-     * @param string $reason
-     * @return bool
-     */
-    public function waiveTax(int $taxId, string $reason): bool
-    {
-        try {
-            $tax = MiningTax::findOrFail($taxId);
-
-            $tax->update([
-                'status' => 'waived',
-                'notes' => ($tax->notes ? $tax->notes . "\n" : '') . 
-                          Carbon::now()->toDateTimeString() . " - Tax waived. Reason: {$reason}",
-            ]);
-
-            Log::info("Mining Manager: Waived tax {$taxId} for character {$tax->character_id}");
-
-            return true;
-        } catch (\Exception $e) {
-            Log::error("Mining Manager: Error waiving tax: " . $e->getMessage());
-            return false;
-        }
     }
 }

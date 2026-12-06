@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::ledger.mining_summary'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     .character-portrait {
         width: 32px;
@@ -99,6 +99,11 @@
             <li class="nav-item">
                 <a class="nav-link {{ Request::is('*/ledger/my-mining') ? 'active' : '' }}" href="{{ route('mining-manager.ledger.my-mining') }}">
                     <i class="fas fa-user"></i> {{ trans('mining-manager::menu.my_mining') }}
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="{{ route('mining-manager.ledger.my-performance') }}">
+                    <i class="fas fa-chart-line"></i> {{ trans('mining-manager::menu.my_performance') }}
                 </a>
             </li>
             <li class="nav-item">
@@ -332,6 +337,12 @@
                                         <small class="d-block text-light" title="ISK waived over these days by event modifiers. Already taken off the tax above, shown here so it can be seen.">
                                             <i class="fas fa-gift"></i>
                                             incl. &minus;{{ number_format($totals['event_discount_total'], 0) }} ISK event discount
+                                        </small>
+                                    @endif
+                                    @if(($taxWaived['amount'] ?? 0) > 0)
+                                        <small class="d-block text-light" title="{{ trans('mining-manager::ledger.tax_waived_on_bills_help') }}">
+                                            <i class="fas fa-hand-holding-usd"></i>
+                                            {{ trans_choice('mining-manager::ledger.tax_waived_on_bills', $taxWaived['bills'], ['amount' => number_format($taxWaived['amount'], 0), 'count' => $taxWaived['bills']]) }}
                                         </small>
                                     @endif
                                 </div>

@@ -190,6 +190,103 @@
         </div>
     </div>
 
+    {{-- Moon value by timezone --}}
+    @php
+        $tzEnabled = (bool) old('enable_moon_timezones', $settings->enable_moon_timezones ?? true);
+        $tzRows = old('moon_timezones', $settings->moon_timezones ?? \MiningManager\Services\Moon\TimezoneWindows::DEFAULTS);
+        $tzRows = is_array($tzRows) ? array_values($tzRows) : \MiningManager\Services\Moon\TimezoneWindows::DEFAULTS;
+    @endphp
+    <div class="card bg-dark mb-3" id="moon-timezones-card">
+        <div class="card-header">
+            <h5 class="card-title mb-0">
+                <i class="fas fa-globe-europe"></i>
+                Moon value by timezone
+                <span class="badge badge-info ml-1">{{ trans('mining-manager::settings.applies_to_all_corporations') }}</span>
+            </h5>
+        </div>
+        <div class="card-body">
+            <div class="custom-control custom-switch mb-3">
+                <input type="checkbox"
+                       class="custom-control-input"
+                       id="enable_moon_timezones"
+                       name="enable_moon_timezones"
+                       value="1"
+                       {{ $tzEnabled ? 'checked' : '' }}>
+                <label class="custom-control-label" for="enable_moon_timezones">
+                    <i class="fas fa-clock"></i>
+                    <strong>Split moon value by timezone</strong>
+                </label>
+                <small class="form-text text-muted">
+                    The Moon Planner, Blueprints and Moon Analytics show what each timezone's chunks are worth, per day and per week.
+                    A pull belongs to the timezone its chunk arrives in, because that's when someone has to be online to fire the laser.
+                    Switched off, those pages still show m³, value and resources, all in one column.
+                </small>
+            </div>
+
+            @if($errors->has('moon_timezones'))
+                <div class="alert alert-danger py-2 small">
+                    @foreach($errors->get('moon_timezones') as $message)
+                        <div>{{ $message }}</div>
+                    @endforeach
+                </div>
+            @endif
+
+            <div class="mm-timezone-body" @if (!$tzEnabled) style="opacity: 0.55;" @endif>
+                <p class="small text-muted mb-2">
+                    Times are <strong>EVE (UTC)</strong>; your local time is shown under each. A timezone can run past midnight,
+                    but two can't overlap. Any hour no timezone covers counts as <em>{{ \MiningManager\Services\Moon\TimezoneWindows::OUTSIDE_NAME }}</em>.
+                    Defaults: EUTZ 14:00 to 22:00, USTZ 22:00 to 06:00, AUTZ 06:00 to 14:00.
+                </p>
+                <div class="table-responsive">
+                    <table class="table table-sm table-dark mb-2" id="moon-timezones-table">
+                        <thead>
+                            <tr>
+                                <th style="width: 34%;">Name</th>
+                                <th>From (EVE)</th>
+                                <th>To (EVE)</th>
+                                <th style="width: 1%;"></th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            @foreach($tzRows as $i => $row)
+                                <tr class="mm-tz-row">
+                                    <td>
+                                        <input type="text" class="form-control form-control-sm" maxlength="{{ \MiningManager\Services\Moon\TimezoneWindows::MAX_NAME_LENGTH }}"
+                                               name="moon_timezones[{{ $i }}][name]" value="{{ $row['name'] ?? '' }}" placeholder="EUTZ">
+                                    </td>
+                                    <td>
+                                        <input type="time" class="form-control form-control-sm mm-tz-time"
+                                               name="moon_timezones[{{ $i }}][from]" value="{{ $row['from'] ?? '' }}">
+                                        <small class="text-muted mm-tz-local"></small>
+                                    </td>
+                                    <td>
+                                        <input type="time" class="form-control form-control-sm mm-tz-time"
+                                               name="moon_timezones[{{ $i }}][to]" value="{{ $row['to'] ?? '' }}">
+                                        <small class="text-muted mm-tz-local"></small>
+                                    </td>
+                                    <td>
+                                        <button type="button" class="btn btn-xs btn-outline-danger mm-tz-remove" title="Remove this timezone">
+                                            <i class="fas fa-times"></i>
+                                        </button>
+                                    </td>
+                                </tr>
+                            @endforeach
+                        </tbody>
+                    </table>
+                </div>
+                <div class="d-flex flex-wrap align-items-center">
+                    <button type="button" class="btn btn-xs btn-outline-primary mr-2 mb-1" id="mm-tz-add">
+                        <i class="fas fa-plus"></i> Add a timezone
+                    </button>
+                    <button type="button" class="btn btn-xs btn-outline-secondary mr-3 mb-1" id="mm-tz-defaults">
+                        <i class="fas fa-undo"></i> Put the defaults back
+                    </button>
+                    <small class="text-muted mb-1" id="mm-tz-coverage"></small>
+                </div>
+            </div>
+        </div>
+    </div>
+
     {{-- Permissions & Access --}}
     <div class="card bg-dark mb-3">
         <div class="card-header">
@@ -410,3 +507,99 @@
     </div>
 
 </form>
+
+@push('javascript')
+<script>
+$(function () {
+    const DEFAULTS = @json(\MiningManager\Services\Moon\TimezoneWindows::DEFAULTS);
+    const $table = $('#moon-timezones-table tbody');
+    // Row names only need to be unique, not in order, so a removed row never
+    // has to renumber the others.
+    let nextIndex = $table.find('tr').length;
+
+    $('#enable_moon_timezones').on('change', function () {
+        $('.mm-timezone-body').css('opacity', this.checked ? '' : '0.55');
+    });
+
+    function localHint(value) {
+        if (!value) { return ''; }
+        const [h, m] = value.split(':').map(Number);
+        const d = new Date();
+        d.setUTCHours(h, m, 0, 0);
+        return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }) + ' your time';
+    }
+
+    function minutes(value) {
+        if (!/^\d{1,2}:\d{2}$/.test(value || '')) { return null; }
+        const [h, m] = value.split(':').map(Number);
+        return h * 60 + m;
+    }
+
+    function refresh() {
+        $table.find('.mm-tz-time').each(function () {
+            $(this).siblings('.mm-tz-local').text(localHint($(this).val()));
+        });
+
+        const covered = new Array(1440).fill(0);
+        $table.find('tr').each(function () {
+            const from = minutes($(this).find('input[name$="[from]"]').val());
+            const to = minutes($(this).find('input[name$="[to]"]').val());
+            if (from === null || to === null || from === to) { return; }
+            for (let t = from; t !== to; t = (t + 1) % 1440) { covered[t]++; }
+        });
+        const free = covered.filter(c => c === 0).length;
+        const twice = covered.filter(c => c > 1).length;
+        $('#mm-tz-coverage')
+            .toggleClass('text-muted', twice === 0)
+            .toggleClass('text-warning', twice > 0)
+            .text(twice > 0
+                ? 'Some hours are in two timezones. Saving will say which.'
+                : (free === 0
+                    ? 'Every hour of the day belongs to a timezone.'
+                    : (Math.round(free / 6) / 10) + ' hours a day are in no timezone and count as {{ \MiningManager\Services\Moon\TimezoneWindows::OUTSIDE_NAME }}.'));
+    }
+
+    function addRow(row) {
+        const i = nextIndex++;
+        const $row = $('<tr class="mm-tz-row">');
+        $row.append($('<td>').append(
+            $('<input type="text" class="form-control form-control-sm" placeholder="EUTZ">')
+                .attr('maxlength', {{ \MiningManager\Services\Moon\TimezoneWindows::MAX_NAME_LENGTH }})
+                .attr('name', 'moon_timezones[' + i + '][name]').val(row.name || '')
+        ));
+        ['from', 'to'].forEach(field => {
+            $row.append($('<td>').append(
+                $('<input type="time" class="form-control form-control-sm mm-tz-time">')
+                    .attr('name', 'moon_timezones[' + i + '][' + field + ']').val(row[field] || ''),
+                $('<small class="text-muted mm-tz-local">')
+            ));
+        });
+        $row.append($('<td>').append(
+            $('<button type="button" class="btn btn-xs btn-outline-danger mm-tz-remove" title="Remove this timezone">')
+                .append('<i class="fas fa-times"></i>')
+        ));
+        $table.append($row);
+    }
+
+    $('#mm-tz-add').on('click', function () {
+        if ($table.find('tr').length >= {{ \MiningManager\Services\Moon\TimezoneWindows::MAX_WINDOWS }}) { return; }
+        addRow({});
+        refresh();
+    });
+
+    $('#mm-tz-defaults').on('click', function () {
+        $table.empty();
+        DEFAULTS.forEach(addRow);
+        refresh();
+    });
+
+    $table.on('click', '.mm-tz-remove', function () {
+        $(this).closest('tr').remove();
+        refresh();
+    });
+
+    $table.on('input change', 'input', refresh);
+    refresh();
+});
+</script>
+@endpush

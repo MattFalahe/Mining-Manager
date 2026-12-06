@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::help.help_documentation'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     .help-wrapper {
         display: flex;
@@ -54,6 +54,11 @@
     }
 
     .help-section.active {
+        display: block;
+    }
+
+    /* While searching, every section is open, so a match anywhere shows. */
+    .help-content.help-searching .help-section {
         display: block;
     }
 
@@ -487,10 +492,12 @@
         cursor: pointer;
     }
 
-    /* The What's New pill carries the release's name. When the heading and the
-       pill do not fit on one row, the pill moves under the heading rather than
-       squeezing it or running out of the box. */
-    .whats-new-box h3 {
+    /* The What's New pill carries the major release's name, and the Recent
+       changes pill the latest update's. When a heading and its pill do not fit
+       on one row, the pill moves under the heading rather than squeezing it or
+       running out of the box. */
+    .whats-new-box h3,
+    .recent-changes-box h4 {
         flex-wrap: wrap;
         justify-content: space-between;
         row-gap: 8px;
@@ -499,6 +506,203 @@
     .whats-new-box h3 .whats-new-tag {
         margin-left: 0;
         white-space: normal;
+    }
+
+    .mm-new-badge {
+        display: inline-block;
+        margin-left: 8px;
+        padding: 2px 8px;
+        border-radius: 10px;
+        background: linear-gradient(135deg, #28a745 0%, #20c997 100%);
+        color: #fff !important;
+        font-size: 0.7rem;
+        font-weight: 700;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        vertical-align: middle;
+    }
+
+    .recent-changes-box h4 .recent-changes-tag {
+        font-size: 0.6em;
+        font-weight: 600;
+        letter-spacing: 0.03em;
+        text-transform: uppercase;
+        color: #c7d2fe !important;
+        background: rgba(102, 126, 234, 0.22);
+        border: 1px solid rgba(139, 156, 247, 0.4);
+        border-radius: 20px;
+        padding: 3px 12px;
+    }
+
+    /* Features and plugins that need another plugin. Red: a crucial plugin is
+       missing. Yellow: only an optional one is missing. Each pulses a few
+       times as it comes into view and then stays marked, so it is noticed
+       without blinking beside the text being read. */
+    .help-card h4.eco-heading {
+        margin-top: 30px;
+    }
+
+    .feature-item.eco-box {
+        position: relative;
+        overflow: hidden;
+    }
+
+    .feature-item.eco-hub {
+        grid-column: 1 / -1;
+    }
+
+    .feature-item.eco-on {
+        border-color: rgba(28, 200, 138, 0.55);
+    }
+
+    .feature-item.eco-red {
+        border: 2px solid #dc3545;
+        background: rgba(220, 53, 69, 0.12);
+    }
+
+    .feature-item.eco-yellow {
+        border: 2px solid #ffc107;
+        background: rgba(255, 193, 7, 0.1);
+    }
+
+    .feature-item.eco-red > i { color: #f87171; }
+    .feature-item.eco-yellow > i { color: #fbbf24; }
+
+    /* The tint darkens the box enough that the usual grey falls below
+       readable contrast, on yellow most of all. */
+    .feature-item.eco-red h5,
+    .feature-item.eco-yellow h5 {
+        color: #f9fafb !important;
+    }
+
+    .feature-item.eco-red p,
+    .feature-item.eco-yellow p {
+        color: #f3f4f6 !important;
+    }
+
+    .eco-banner {
+        display: block;
+        margin: -15px -15px 12px;
+        padding: 5px 15px;
+        font-size: 0.75rem;
+        font-weight: 700;
+        letter-spacing: 0.08em;
+        text-transform: uppercase;
+    }
+
+    .eco-red .eco-banner {
+        background: #dc3545;
+        color: #ffffff !important;
+    }
+
+    .eco-yellow .eco-banner {
+        background: #ffc107;
+        color: #1f2937 !important;
+    }
+
+    .feature-item p.eco-note {
+        color: #f3f4f6 !important;
+        font-weight: 600;
+        margin-top: 10px;
+    }
+
+    /* A badge stays on one line and the box clips whatever runs past its
+       edge, so a tag naming two plugins wraps inside the box instead. */
+    .feature-item .eco-tag {
+        display: inline-block;
+        max-width: 100%;
+        margin-top: 10px;
+        white-space: normal;
+        text-align: left;
+        line-height: 1.4;
+    }
+
+    .eco-group {
+        margin-top: 10px;
+    }
+
+    .help-card p.eco-group-line {
+        color: #9ca3af !important;
+        margin-top: -4px;
+    }
+
+    .eco-divider {
+        border: 0;
+        border-top: 2px dashed rgba(139, 156, 247, 0.35);
+        margin: 28px 0 18px;
+    }
+
+    .eco-plugin {
+        background: rgba(0, 0, 0, 0.2);
+        border: 1px solid rgba(102, 126, 234, 0.25);
+        border-radius: 8px;
+        padding: 15px;
+        margin-bottom: 12px;
+    }
+
+    .eco-plugin-head {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 8px;
+    }
+
+    .eco-plugin-head > i {
+        color: #667eea;
+        width: 20px;
+        text-align: center;
+    }
+
+    .eco-plugin-head strong {
+        font-size: 1.05rem;
+    }
+
+    .eco-badges {
+        margin-left: auto;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+    }
+
+    .eco-badges .badge {
+        font-size: 0.8rem;
+    }
+
+    .eco-plugin p {
+        margin-bottom: 6px;
+    }
+
+    .eco-link {
+        color: #8b9cf7 !important;
+        font-size: 0.9rem;
+    }
+
+    .eco-red.eco-pulsing,
+    .badge-danger.eco-pulsing {
+        animation: eco-pulse-red 1.6s ease-out 3;
+    }
+
+    .eco-yellow.eco-pulsing {
+        animation: eco-pulse-yellow 1.6s ease-out 3;
+    }
+
+    @keyframes eco-pulse-red {
+        0% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0.75); }
+        70% { box-shadow: 0 0 0 12px rgba(220, 53, 69, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(220, 53, 69, 0); }
+    }
+
+    @keyframes eco-pulse-yellow {
+        0% { box-shadow: 0 0 0 0 rgba(255, 193, 7, 0.75); }
+        70% { box-shadow: 0 0 0 12px rgba(255, 193, 7, 0); }
+        100% { box-shadow: 0 0 0 0 rgba(255, 193, 7, 0); }
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+        .eco-pulsing {
+            animation: none !important;
+        }
     }
 
     @media (max-width: 768px) {
@@ -543,6 +747,12 @@
                             <a href="#" class="nav-link" data-section="getting-started">
                                 <i class="fas fa-rocket"></i>
                                 {{ trans('mining-manager::help.getting_started') }}
+                            </a>
+                        </li>
+                        <li class="nav-item">
+                            <a href="#" class="nav-link" data-section="plugins">
+                                <i class="fas fa-puzzle-piece"></i>
+                                {{ trans('mining-manager::help.plugins') }}
                             </a>
                         </li>
                         <li class="nav-item">
@@ -1006,9 +1216,212 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                     </ul>
                 </div>
 
-                {{-- A Recent changes box goes here, under What's New, once v3 has an update of its
-                     own: what that update changed that you can see on screen. Earlier updates of v3
-                     fold away inside it, until the next What's New is written. --}}
+                {{-- What the latest update of v3 changed that you can see on screen. Earlier updates
+                     of v3 fold away inside it, until the next What's New is written. --}}
+                <div class="recent-changes-box">
+                    <h4>
+                        <span><i class="fas fa-history"></i> In this update (3.0.1)</span>
+                        <span class="recent-changes-tag">Fixes and Improvements</span>
+                    </h4>
+                    <p>
+                        The changes in this release you will notice without going looking.
+                        <a href="https://github.com/MattFalahe/Mining-Manager/blob/main/CHANGELOG.md" target="_blank" rel="noopener">The changelog</a>
+                        has the complete record.
+                    </p>
+                    <h5>Mining Ledger and moons</h5>
+                    <ul>
+                        <li>
+                            <strong>My Performance.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            A new tab on the Mining Ledger with Analytics' performance charts for your own
+                            characters, all of them or one. See Analytics in this Help.
+                        </li>
+                        <li>
+                            <strong>Best Day on My Mining.</strong> It was the best day of any one character, so
+                            with several characters it could come out below the Daily Average. It is the best day
+                            of all the characters in view together now. Reported by Kei Katsushika.
+                        </li>
+                        <li>
+                            <strong>Mining at other corporations' refineries.</strong> Top Miners, the dashboards
+                            and My Mining left it out, so a player could come out lower there than on the Mining
+                            Ledger. They count it from this update on, and earlier days stay as they were. Tax
+                            and bills don't change. Reported by Axel Odinson.
+                        </li>
+                        <li>
+                            <strong>Cancelled pulls.</strong> A pull cancelled in game no longer shows on All
+                            Extractions or in Moon Analytics as still on its way, and a pull replaced by a newer
+                            one on the same refinery is marked cancelled even when nobody's notifications show
+                            the cancellation. On the Moon Planner, Realign and Ignore settle a pull cancelled in game
+                            and started again at another time, and the next pull named for its refinery is the real
+                            one. A planner page older than your last sign-in says it has expired instead of failing
+                            to save.
+                        </li>
+                        <li>
+                            <strong>Missed pulls on the planner.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            A planned pull nobody started in game in time stayed on the planner as if it were
+                            still coming, and the reminders kept pointing at it. It is marked missed now, red and
+                            struck through on the calendar, and Next Extraction Planned says so once with the
+                            refinery's next planned pull. See the Moon Planner in this Help.
+                        </li>
+                        <li>
+                            <strong>Export our moons.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            The Moon Compositions tab exports every moon the corporation holds to Excel, PDF or CSV,
+                            with its structure, composition and the refined value of a 30 and a 56 day extraction,
+                            without a yield rig and with one. Metenox drills can be added with their fuel and profit
+                            after fuel. Directors, admins and moon managers. See Moon Mining in this Help.
+                        </li>
+                        <li>
+                            <strong>Moon value by timezone.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            Set your timezones at Settings &rarr; Features. The Moon Planner adds up what its pulls
+                            are worth per timezone, week and day, the Blueprints tab projects a pattern over two to
+                            six cycles as you edit it, and Moon Analytics has a By Timezone view of what the chunks
+                            really brought in. See the Moon Planner in this Help.
+                        </li>
+                        <li>
+                            <strong>The simulator starts at the whole chunk.</strong> Its mined-share slider started
+                            at the moon's average share mined, so a moon nobody had mined well came out worse than
+                            it is. It starts at 100% now, with that average shown under it.
+                        </li>
+                    </ul>
+                    <h5>Prices</h5>
+                    <ul>
+                        <li>
+                            <strong>Buy Orders and Average from Manager Core.</strong> Buy Orders was read at the
+                            lowest buy order on the market, often a bid of 0.01 ISK, and Average halfway between
+                            that and the sell price. Buy Orders is now the highest buy order, and Average halfway
+                            between that and the lowest sell order. If you price either way through Manager Core,
+                            expect ore values and the tax on them to go up from this update on. Sell Orders
+                            through Manager Core has not changed.
+                        </li>
+                        <li>
+                            <strong>Janice at Amarr.</strong> With Janice's market set to Amarr, Mining Manager
+                            asked Janice for The Forge region by mistake, which Janice never answered, so Amarr
+                            prices came from the fallback price provider. Janice prices Amarr itself now. Janice
+                            at Jita has not changed.
+                        </li>
+                        <li>
+                            <strong>Fuzzwork at the hub.</strong> Fuzzwork was asked about a hub's whole region,
+                            so Sell Orders could come from a cheaper order systems away from the hub, and Buy
+                            Orders from a higher bid elsewhere. It now prices at the hub's own station (Jita 4-4,
+                            Amarr VIII and the other three). From this update on, expect Fuzzwork's Sell Orders to
+                            come out the same or higher and Buy Orders the same or lower. The fallback price
+                            provider is Fuzzwork unless you picked another, so this reaches it too.
+                        </li>
+                        <li>
+                            <strong>Price type with Manager Core.</strong> With Manager Core as the price provider,
+                            Buy, Sell or Average is the one set on Manager Core's Pricing Preferences page, as the
+                            pricing tab always said. Mining Manager used its own hidden setting before, so if the
+                            two differed, expect values and the tax on them to move from this update on.
+                        </li>
+                    </ul>
+                    <h5>Notifications</h5>
+                    <ul>
+                        <li>
+                            <strong>Plugin Health Report.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            A new alert in the Plugin Health group on the webhook form, off until you tick it. Once a
+                            day it looks for alerts switched on but bound to no webhook that would get them, alerts
+                            bound here that need Manager Core or Structure Manager while one is not installed, and
+                            webhooks whose last delivery failed. The list goes out when it changes and weekly while
+                            anything is left, with one all-clear once it empties. Diagnostics shows the same list
+                            under System Validation, ticked or not.
+                        </li>
+                        <li>
+                            <strong>Moon and planner alerts try again.</strong> Moon Ready, Moon Chunk Unstable,
+                            Extraction Started, Next Extraction Planned, Schedule Mismatch and the planner's
+                            reminders had one attempt, so a Discord outage at that minute lost them. One Discord
+                            refuses is tried again while it still applies, and one whose webhook is switched off
+                            waits for you to switch it back on.
+                        </li>
+                        <li>
+                            <strong>Extraction Started with Manager Core.</strong> An alert fast-poll could not get
+                            to Discord used to be lost. The plugin's own check now sends it, from 15 minutes after
+                            the extraction started, and switching Detection Speed to SeAT-native no longer
+                            announces a recent start twice.
+                        </li>
+                        <li>
+                            <strong>The Discord role picker.</strong> Narrowing the list to SeAT Connector or SeAT
+                            Broadcast now shows every role that source has, including the ones both sources have,
+                            and the counts above the list include them too. Role names show exactly as Discord has
+                            them, as plain text.
+                        </li>
+                    </ul>
+                    <h5>Payments</h5>
+                    <ul>
+                        <li>
+                            <strong>Waive a bill.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            A bill the corporation will not collect can be waived with a reason, on its page or
+                            several at once on Tax Overview. Unlike Mark as Paid it records no ISK as received, so
+                            Collected stays what reached the wallet. Anything already paid on the bill goes back to
+                            the member's balance, and exempting a bill now does the same. Tax Overview shows what
+                            was waived this month, and reports show it on a line of its own. A waived or exempted
+                            bill can't be marked paid or sent a reminder. You can waive 25%, 50% or 75% of a bill
+                            instead of all of it: the member owes the rest, and their bill, My Taxes, the invoice and
+                            reminders show what was waived and what is left to pay. Mining Summary, Tax Overview's
+                            Total Owed and Overdue, the income chart on the dashboard and My Taxes' banner and Tax
+                            Trend show what was waived too. See Waiving a bill in this Help.
+                        </li>
+                        <li>
+                            <strong>Assign to invoice.</strong> Assigning a wallet payment to a bill by hand answered
+                            "Could not assign this payment" on every assignment after the first an install ever made,
+                            although the payment had gone onto the bill. It answers correctly now. If you saw that
+                            error before, the payment was applied: check the bill before assigning anything again.
+                        </li>
+                        <li>
+                            <strong>A payment quoting an exempted bill's code.</strong> A bill set to Exempted keeps
+                            its payment code, and a payment quoting it used to land on that bill and leave it
+                            Partial, owed again. It now goes to the member's other open bills, oldest first, and
+                            anything left is held as credit. The exempted bill stays as it is.
+                        </li>
+                        <li>
+                            <strong>Change Status to Unpaid or Overdue.</strong> This is how you undo Mark as Paid,
+                            and it used to change the label only, leaving the bill showing everything as paid. It
+                            now takes off what was recorded by hand and makes the payment code live again. Wallet
+                            payments and held credit move to the member's balance, and the next wallet check pays
+                            their oldest open bill with it, which can be the same bill. The page tells you what came
+                            off and what moved.
+                        </li>
+                        <li>
+                            <strong>Undo assignment.</strong> Wallet Transactions on Wallet Verification has a Pending
+                            and an All switch. Under All, a payment assigned by hand has an Undo assignment button,
+                            which puts it back on the pending list.
+                        </li>
+                    </ul>
+                    <h5>Reports and pages</h5>
+                    <ul>
+                        <li>
+                            <strong>Reports count players.</strong> A member mining on several characters counts
+                            once in a report's miner count and top miners, under their main, the way Analytics
+                            counts them. Reports already generated keep their figures.
+                        </li>
+                        <li>
+                            <strong>Help search.</strong> The search box looks through every section of this page,
+                            not only the open one.
+                        </li>
+                        <li>
+                            <strong>Plugins &amp; Ecosystem.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            A new page in this Help lists the plugins Mining Manager works with and whether this
+                            server has each one, and Key Features shows what each feature that needs another plugin
+                            is missing.
+                        </li>
+                        <li>
+                            <strong>Tax Trace by bill.</strong> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                            On Diagnostics, Tax Trace can follow one bill, picked from a character's bills or by
+                            its ID or payment code, and covers exactly the days that bill was billed for. A
+                            character can be found by name, a trace can be one of the account's tax periods, and
+                            Download CSV saves the trace.
+                        </li>
+                        <li>
+                            <strong>Dialogs.</strong> Investigate and Resolve on Theft Detection, New Schedule,
+                            Send to Discord, Generate Code and the webhook dialog open on top of the page and take
+                            clicks.
+                        </li>
+                        <li>
+                            <strong>Info boxes on a phone.</strong> On a narrow screen the boxes on the Dashboard,
+                            My Mining, the ledger, tax, event, moon and theft pages and this Help showed their icon
+                            and no text. The icon sits above the label and the number now. The Extraction
+                            Simulator's four quick stats sit two to a row, so a long ore name no longer breaks.
+                        </li>
+                    </ul>
+                </div>
 
                 {{-- What is Mining Manager? --}}
                 <div class="help-card">
@@ -1070,16 +1483,13 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                             <p>{{ trans('mining-manager::help.feature_theft_desc') }}</p>
                         </div>
                         <div class="feature-item">
-                            <i class="fas fa-shield-alt"></i>
-                            <h5>Cross-Plugin Alerts</h5>
-                            <p>When Manager Core and Structure Manager are installed, MM subscribes to Structure Manager's threat events and dispatches <strong>Extraction At Risk</strong> (fuel critical, shield or armor reinforced) and <strong>Extraction Lost</strong> (refinery destroyed) notifications with attacker info and Structure Board deeplinks. Toggles auto-disable when either plugin is missing.</p>
-                        </div>
-                        <div class="feature-item">
                             <i class="fas fa-rocket"></i>
                             <h5>Master Test Diagnostic</h5>
                             <p>A one-click, read-only check of the whole install on the Diagnostic page: schema, settings, cross-plugin integration, pricing, notifications, the mining imports, the moon lifecycle, the tax pipeline, payments and refunds, and security. Run it after an update or a settings change rather than reading logs.</p>
                         </div>
                     </div>
+
+                    @include('mining-manager::help.partials.ecosystem-features')
                 </div>
             </div>
 
@@ -1121,6 +1531,11 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <strong>{{ trans('mining-manager::help.tip') }}:</strong> {{ trans('mining-manager::help.getting_started_tip') }}
                     </div>
                 </div>
+            </div>
+
+            {{-- Plugins & Ecosystem --}}
+            <div id="plugins" class="help-section">
+                @include('mining-manager::help.partials.ecosystem-plugins')
             </div>
 
             {{-- Dashboard Section --}}
@@ -1671,6 +2086,70 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li>{{ trans('mining-manager::help.assign_payment_effect_5') }}</li>
                     </ul>
                     <p>{{ trans('mining-manager::help.assign_payment_vs_mark_paid') }}</p>
+                    <p>
+                        {{ trans('mining-manager::help.assign_payment_undo') }}
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                    </p>
+                </div>
+
+                {{-- Waiving a bill. The Mark as Paid windows link here by this id. --}}
+                <div class="help-card" id="waiving-a-bill">
+                    <h3>
+                        <i class="fas fa-hand-holding-usd"></i>
+                        Waiving a bill
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                    </h3>
+                    <p>
+                        When the corporation decides not to collect a bill, waive it. Don't mark it paid: Mark as
+                        Paid records ISK as received, so the corporation wallet comes up short of what Mining
+                        Manager says came in, and other plugins can flag the gap as possible fraud. Waive records
+                        nothing as received. Admins only.
+                    </p>
+                    <h5>One bill</h5>
+                    <ol class="step-by-step">
+                        <li>On Tax Overview, find the bill and open it with the eye button. The rows on Tax Overview have no Waive button of their own.</li>
+                        <li>On the bill's page, press <strong>Waive</strong>, under Mark as Paid.</li>
+                        <li>Pick how much of the bill to waive: 25%, 50%, 75% or 100%. The window says what the member will still owe.</li>
+                        <li>Give a reason and press <strong>Waive</strong>.</li>
+                    </ol>
+                    <h5>Several at once</h5>
+                    <ol class="step-by-step">
+                        <li>On Tax Overview, tick the bills in the first column. A bar with the number selected appears under the table.</li>
+                        <li>Press <strong>Waive</strong> in that bar, pick one share and give one reason for them all, and press <strong>Waive</strong>.</li>
+                        <li>A bill paid or let off already is left as it is, and the message says how many were. So is one already waived by the share you picked.</li>
+                    </ol>
+                    <h5>Waiving part of a bill</h5>
+                    <ul>
+                        <li>The share is of the whole bill, whatever was paid on it. Waiving 50% of a 100M bill with 30M paid lets 50M off and leaves 20M to pay.</li>
+                        <li>The bill stays open for the rest. It gets reminders, turns overdue if the rest isn't paid by its due date, and the wallet check pays it as usual. When the rest comes in it is paid.</li>
+                        <li>If more was paid than is now due, the bill is paid and what was paid beyond it goes back to the member's balance, as for a bill waived whole.</li>
+                        <li>The member sees the share waived and what is left to pay on the bill's page and My Taxes, and how much was waived in the tax banner on their dashboard and on My Mining. The invoice, reminders and the overdue notice ask for what is left and say how much was waived, on Discord, Slack and EVE mail.</li>
+                        <li>Tax Overview's Total Owed and Overdue say what their bills were for, how much of that was waived and how much is paid.</li>
+                        <li>Wherever a member looks back, waived tax shows beside the rest, whole or in part: Total Tax on Mining Summary, a Tax Waived bar on the dashboard's income chart, and on My Taxes a banner with everything waived on their bills and an Amount Waived line on Tax Trend.</li>
+                        <li>While the bill is open, open Waive again to change the share either way, or pick None to take it off. Once it is paid, set it back to Unpaid with Change Status first.</li>
+                        <li>100% lets off whatever is left, as below. A bill waived in part is not let off: Manager Core hears <code>mining.tax_paid</code> once it is settled, not <code>mining.tax_written_off</code>.</li>
+                        <li>Like a bill with money on it, it keeps what it was for. Recalculating its period doesn't work it out again.</li>
+                    </ul>
+                    <h5>What happens to a bill waived whole</h5>
+                    <ul>
+                        <li>The whole bill is let off. Whatever was paid on it, from the wallet, from the member's balance or recorded by hand, goes back to the member's balance. The next wallet check pays their oldest open bill with it; with nothing open, their next bill draws it down.</li>
+                        <li>The bill keeps who waived it, when and why, on its page, in its notes and in Tax Trace on the Diagnostic page.</li>
+                        <li>It drops out of Owed and Overdue, gets no reminders and is never worked out again. A payment quoting its code goes to the member's other open bills, then to their balance.</li>
+                        <li>Collected on Tax Overview shows what was waived this month underneath, the tax chart on the director dashboard has a Waived bar, and reports show Waived on a line of its own, outside what is outstanding and the collection rate.</li>
+                        <li>It can't be marked paid or sent a reminder. To undo it, set it back to Unpaid with Change Status. If the money comes in after all, do that first, then mark it paid.</li>
+                    </ul>
+                    <p>
+                        Exempted, under Change Status, works the same way for a bill that should never have been
+                        raised, without asking for a reason, and gives back what was paid on it too. Both count as
+                        let off: Manager Core hears <code>mining.tax_written_off</code>, and Corp Wallet Manager
+                        leaves the bill out of tax compliance.
+                    </p>
+                    <h5>When Mark as Paid is right</h5>
+                    <p>
+                        Only for ISK that reached the moon owner's wallet by a route the wallet check can't see,
+                        such as a member who sent the payment to the wrong character, which passed it on. If the
+                        ISK never reached the wallet, the bill isn't paid: waive it.
+                    </p>
                 </div>
 
                 {{-- Verification cutover --}}
@@ -1696,6 +2175,15 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         still left over is held as <strong>account balance</strong> for that member.
                         Balance is drawn down automatically the next time an invoice is generated, so
                         nobody is billed for money you are already holding.
+                    </p>
+
+                    <p>
+                        Setting a paid or part-paid bill back to Unpaid or Overdue with Change Status moves its
+                        wallet payments and held credit to the member's balance too. That balance doesn't wait
+                        for the next invoice: the next wallet check pays their oldest open bill with it, which
+                        can be the bill you just changed. With automatic matching switched off on Settings,
+                        Payments, the next invoice draws it down instead.
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
                     </p>
 
                     <h4><i class="fas fa-hand-holding-usd"></i> Paying ahead</h4>
@@ -2248,17 +2736,23 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
 
                     <div class="alert alert-secondary mt-2">
                         <i class="fas fa-ban text-warning"></i>
-                        <strong>Cancellation handling:</strong> If a director cancels an extraction in-game before chunk arrival, EVE sends a <code>MoonminingExtractionCancelled</code> character notification. The state system picks this up on its next 2h ESI poll and marks the extraction as <code>cancelled</code>. The notification watchdog then skips it — no false "Moon Chunk Ready" alert fires at the originally scheduled arrival time. Webhooks with <strong>Moon Extraction Cancelled</strong> ticked are told, with who cancelled it and when the chunk was due.
+                        <strong>Cancellation handling:</strong> If a director cancels an extraction in-game before chunk arrival, EVE sends a <code>MoonminingExtractionCancelled</code> character notification. The state system picks this up on its next 2h ESI poll and marks the extraction as <code>cancelled</code>. The notification watchdog then skips it — no false "Moon Chunk Ready" alert fires at the originally scheduled arrival time. Webhooks with <strong>Moon Extraction Cancelled</strong> ticked are told, with who cancelled it and when the chunk was due. A refinery runs one pull at a time, so a pull is also marked cancelled once a newer one has been under way on the same refinery for an hour, for when no character with notification access saw the cancellation; that alert has no name on it. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span> A cancelled pull is left off All Extractions and Moon Analytics and shows as Cancelled in its moon's history.
                     </div>
 
                     <div class="alert alert-secondary mt-2">
                         <i class="fas fa-hammer text-info"></i>
-                        <strong>Extraction Started:</strong> fires when a refinery starts an extraction, and names the pilot who started it, with the main of their account when that pilot is on SeAT. With <strong>Manager Core</strong> installed, its ESI fast-poll picks up the in-game notification in about two minutes and the name comes with it. Without Manager Core the extraction is picked up from SeAT's moon extraction data on the plugin's regular schedule, and the alert then waits for the in-game notification to reach SeAT so it can say who started it. If that notification has still not arrived six hours after the extraction started, the alert goes out without the name: a slow notification can delay the alert but never lose it. The <em>Detection Speed</em> setting for Extraction Started, under Settings &rarr; Notifications, chooses between the two.
+                        <strong>Extraction Started:</strong> fires when a refinery starts an extraction, and names the pilot who started it, with the main of their account when that pilot is on SeAT. With <strong>Manager Core</strong> installed, its ESI fast-poll picks up the in-game notification in about two minutes and the name comes with it. Without Manager Core the extraction is picked up from SeAT's moon extraction data on the plugin's regular schedule, and the alert then waits for the in-game notification to reach SeAT so it can say who started it. If that notification has still not arrived six hours after the extraction started, the alert goes out without the name: a slow notification can delay the alert but never lose it. With Manager Core, the plugin's own check still runs behind fast-poll and sends an alert fast-poll could not deliver, so a Discord outage at that moment does not lose it. The <em>Detection Speed</em> setting for Extraction Started, under Settings &rarr; Notifications, chooses between the two.
                     </div>
 
                     <div class="alert alert-secondary mt-2">
                         <i class="fas fa-archive text-info"></i>
                         <strong>Past Extractions (Archived) table:</strong> The main Moon Extractions page shows a sortable/filterable DataTables view of all archived extraction cycles. Includes columns for Moon, Structure (station name), Chunk Arrival, Status, Value at Arrival, Actual Mined, Completion %, and Archived time. Scoped to the Moon Owner Corporation only — other corps' private moons on the same SeAT install are excluded. Use the Status filter dropdown to view only cancelled or expired/fractured cycles. Default sort: chunk arrival descending (newest first).
+                    </div>
+
+                    <div class="alert alert-secondary mt-2">
+                        <i class="fas fa-redo text-info"></i>
+                        <strong>When Discord refuses an alert:</strong> Moon Ready, Moon Chunk Unstable, Extraction Started, Next Extraction Planned, Schedule Mismatch, Moon Not Rescheduled, Moons Need Planning and the planner's start reminders are tried again after 5, 15 and 30 minutes, then hourly, for as long as they still apply. An alert whose webhook is switched off waits until you switch one bound to it back on. An alert type you switched off, or one no webhook is bound to, isn't kept back.
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
                     </div>
 
                     <h4><i class="fas fa-plug text-info"></i> {{ trans('mining-manager::help.webhook_setup_title') }}</h4>
@@ -2747,6 +3241,43 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                     <h4>{{ trans('mining-manager::help.moon_compositions') }}</h4>
                     <p>{{ trans('mining-manager::help.moon_compositions_desc') }}</p>
 
+                    <h4 id="moon-export"><i class="fas fa-file-export"></i> Export our moons
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                    </h4>
+                    <p>
+                        <strong>Export our moons</strong>, on the Moon Compositions tab, gives every moon the Moon
+                        Owner Corporation holds as an Excel file, a PDF or a CSV: region, system, planet, moon, the
+                        full moon name, the structure on it, what the moon is made of, and the refined value of one
+                        30 day and one 56 day extraction. Directors, admins and moon managers can export, and Allow
+                        Data Export under Settings, Features switches it off with every other export.
+                    </p>
+                    <ul>
+                        <li>
+                            <strong>Rigs.</strong> Each refinery is valued twice, without a yield rig and with one,
+                            and the file says whether one is fitted. The with-rig value uses the rig seen fitted
+                            (Moon Drilling Efficiency on an Athanor, Proficiency on a Tatara). Where none is seen, or
+                            SeAT can't see the refinery's rig slots, it assumes a Tech I rig, +2%, so the two values
+                            show what fitting one would add. SeAT sees the rig slots through a Director token with
+                            the corporation assets scope; without one, a Tatara's last chunk still tells.
+                        </li>
+                        <li>
+                            <strong>Metenox drills.</strong> Tick Include Metenox drills to add them. A Metenox keeps
+                            only the moon materials, reprocessed at 40%, and fits no rig, so it gets its bay value,
+                            the fuel over the same 30 and 56 days and its profit after fuel. Fuel comes from
+                            Structure Manager through Manager Core; without both, or with Structure Manager's
+                            Economics switched off, the fuel and profit columns stay empty.
+                        </li>
+                        <li>
+                            <strong>Moons nobody scanned</strong> are listed with the composition and values left
+                            empty until the moon's survey scan is in SeAT.
+                        </li>
+                        <li>
+                            A value is the whole chunk at today's prices. Members rarely mine a chunk out, so what the
+                            corporation actually earns is usually less; the Extraction Simulator works that out moon
+                            by moon.
+                        </li>
+                    </ul>
+
                     <h4><i class="fas fa-coins"></i> What a chunk is worth</h4>
                     <p>
                         A chunk's value is its ore, as the game last reported it, at the prices in your price cache.
@@ -2934,16 +3465,27 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                     <ul>
                         <li><code>mining.tax_created</code>: a bill was raised, with what held credit paid of it and what is left to pay.</li>
                         <li><code>mining.tax_paid</code>: a bill was paid in full, from the wallet, held credit or by a director, and whether it was late.</li>
-                        <li><code>mining.tax_overdue</code>: a bill nothing was paid on went past its due date.</li>
+                        <li><code>mining.tax_overdue</code>: a bill went past its due date with money still owed. <code>part_paid</code> says whether some of it was paid. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
                         <li><code>mining.tax_written_off</code>: a director let a bill off, waived or exempted. Nothing is left to pay on it.</li>
-                        <li><code>mining.invoice_sent</code>: an invoice for a bill went out.</li>
+                        <li><code>mining.tax_reopened</code>: a bill that was paid or let off is open again, with the status it had. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
+                        <li><code>mining.invoice_sent</code>: an invoice for a bill was raised. It goes out for every invoice, so <code>sent_at</code> says whether a webhook took it: when one did, or empty when none did. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
                         <li><code>mining.event_created</code>, <code>mining.event_started</code> and <code>mining.event_completed</code>: an event was announced, started or completed. One set up without notifications is not announced here either.</li>
                         <li><code>mining.report_generated</code>: a report was made.</li>
                         <li><code>mining.jackpot_detected</code>: jackpot ore turned up in a chunk's mining, found by the import or bearing out a member's report.</li>
                         <li><code>mining.theft_detected</code>: a theft incident was opened.</li>
                         <li><code>mining.theft_resolved</code>: a theft incident closed: resolved, called a false alarm, or taken off the list once nothing was overdue.</li>
                     </ul>
-                    <p><code>mining.tax_written_off</code> and <code>mining.theft_resolved</code> need a Manager Core newer than 1.0.3. An older one does not know them, so they are not sent, and nothing is logged.</p>
+                    <p><code>mining.tax_written_off</code> and <code>mining.theft_resolved</code> need a Manager Core newer than 1.0.3. An older one does not know them, so they are not sent, and nothing is logged. <code>mining.tax_reopened</code> waits the same way for a Manager Core that knows it.</p>
+
+                    <h4 class="mt-4">Questions other plugins can ask</h4>
+                    <p>Other plugins can also ask Mining Manager through Manager Core's bridge. Each answer is worked out from Mining Manager's own tables when asked, and nothing is stored or sent for it. Mining at a moon means mining at one of the corporation's refineries.</p>
+                    <ul>
+                        <li><code>mining.getCharacterTaxStatus</code>: a character's latest bill, or the bill for a month.</li>
+                        <li><code>mining.getCharacterRecentMining</code>: a character's mining over the last days asked for.</li>
+                        <li><code>mining.getCharacterMoonMining</code>: a player's mining at the corporation's moons, for all the characters passed: moons and refineries mined at, chunks mined, mining days, ISK and the last day. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
+                        <li><code>mining.getRefineryMiners</code>: for each refinery passed, how many characters and players mined there, a main and their alts counted once. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
+                        <li><code>mining.getRefineryChunkState</code>: for each refinery passed, where its chunk is (none, drilling, ready or unstable), with its arrival, fracture and end times and the share mined so far, counted the way the archive records a chunk's completion. <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
+                    </ul>
                 </div>
 
                 {{-- Moon Classification --}}
@@ -3014,10 +3556,10 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         Tax exemptions and minimum tax amounts depend on who mines, so they are left out.
                     </p>
                     <p>
-                        Only part of a chunk is ever mined, so a slider sets the share. It starts at the average of
-                        the moon's last six archived chunks, or the corporation's last twenty when the moon has
-                        none, or the whole chunk with no history to go on, and the card names the share at which
-                        the refinery comes out ahead. Fuel comes from Structure Manager through Manager Core, at
+                        Only part of a chunk is ever mined, so a slider sets the share. It starts at the whole
+                        chunk, and beside it the card gives the average share mined of the moon's last six archived
+                        chunks, or the corporation's last twenty when the moon has none, to move it to. The card
+                        names the share at which the refinery comes out ahead. Fuel comes from Structure Manager through Manager Core, at
                         its Fuel Economics prices: the Moon Drill burns 5 fuel blocks an hour, the Metenox 5 blocks
                         and 200 Magmatic Gas. Without them, or with Structure Manager's Economics switched off, both
                         sides are shown before fuel. Moon Managers and Moon Finders do not see the card.
@@ -3290,6 +3832,61 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         same amount so the spacing survives.
                     </div>
 
+                    <h4>
+                        <i class="fas fa-globe"></i> Value by timezone
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                    </h4>
+                    <p>
+                        Your timezones are windows of EVE time, set at Settings &rarr; Features under
+                        <strong>Moon value by timezone</strong>: EUTZ 14:00 to 22:00, USTZ 22:00 to 06:00 and AUTZ
+                        06:00 to 14:00 to start with. Rename them, move them or add your own, up to eight, as long
+                        as no two overlap. A pull counts in the timezone its chunk <em>arrives</em> in, since that
+                        is when someone has to be online to fire it. Hours no window covers show as
+                        <strong>Outside windows</strong>, so nothing goes missing. Switch it off and the figures
+                        stay, in one column instead of one per timezone.
+                    </p>
+                    <p>
+                        The <strong>Value by timezone</strong> card under the calendar adds up every pull in the
+                        three months on screen, planned, running or arrived: per timezone, per week with a chart,
+                        and per day, where clicking a day lists its pulls. Below them are the ore those pulls hold
+                        and the materials it refines into.
+                    </p>
+                    <ul>
+                        <li>
+                            <strong>A planned pull</strong> is valued from its moon scan for the time it gets to run:
+                            from when its drill is free, which is when the refinery's previous chunk arrives or now,
+                            to its arrival. A fitted yield rig counts. A moon nobody has scanned is valued from its
+                            refinery's last real chunk, that chunk's ores at the rate it really grew.
+                        </li>
+                        <li>
+                            <strong>A running or arrived pull</strong> carries its own chunk's value, the jackpot
+                            included once it is known.
+                        </li>
+                        <li>
+                            An extraction runs 6 to 56 days, so a pull more than 56 days after the one before is
+                            valued at 56 and marked, with the drill idle for the rest. A moon with neither a scan
+                            nor a real chunk is counted but not valued, and the card names it.
+                        </li>
+                    </ul>
+                    <p>
+                        The <strong>Blueprints</strong> tab has a <strong>Projection</strong> card for the pattern
+                        on screen, saved or not. Pick the start week and two to six cycles, and every change you
+                        make to the grid works it out again: each cycle, each weekday of the last cycle and each
+                        week per timezone, the ore and materials per cycle, every pull, and any left out and why.
+                        Cycle 1 starts from when each moon last arrived, so it often comes out smaller. From cycle 2
+                        every pull runs the length of the blueprint, which is what the pattern settles into.
+                        Applying a blueprint shows what at least two of its cycles are worth before you confirm.
+                    </p>
+                    <p>
+                        A longer blueprint doesn't bring in more per week. A drill grows its chunk at the same
+                        rate however long it runs, so a longer pattern means bigger chunks, less often. What it
+                        changes is when they land, and in which timezone.
+                    </p>
+                    <p>
+                        What the chunks really brought in, per timezone, is under <strong>By Timezone</strong> on
+                        Moon Analytics. See <a href="#analytics" data-section-link="analytics">Analytics</a>.
+                    </p>
+
                     <h4><i class="fas fa-arrows-alt-h"></i> Moving pulls, and the gap warning</h4>
                     <p>
                         Move a pull to a different day and it stays there &mdash; later projections follow the new
@@ -3334,6 +3931,56 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         that the pull went ahead off-plan. Both clear the warning, both ask for a reason, and both are
                         saved to the planner history with your name. Neither moves later planned pulls for that
                         refinery, and the in-game extraction isn't touched.
+                    </p>
+                    <p>
+                        A pull cancelled in game and started again at another time goes back to planned, and the
+                        banner lists it against the pull started in its place, ready for Realign or Ignore. The
+                        notification already sent for it doesn't go out again, and a final pull stays final.
+                    </p>
+                    <p>
+                        A planner page left open since before you last signed in, or past your session, can't save
+                        any more. It says the page has expired: reload it and try again.
+                    </p>
+
+                    <h4>
+                        <i class="fas fa-times-circle"></i> Missed pulls
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                    </h4>
+                    <p>
+                        An extraction runs at least 6 days, so a planned pull has to be started in game at least 6 days
+                        before it is due. Once that moment has passed with nothing started, the pull can no longer
+                        arrive on plan. From then on Moon Not Rescheduled, Next Extraction Planned and Resend Next-Pull
+                        Notices skip it and name the refinery's next pull that can still happen, and the
+                        <code>Not planned</code> badge stops counting it.
+                    </p>
+                    <p>
+                        Four hours after that moment, the time an extraction set just before it can take to reach
+                        SeAT, the pull is marked <strong>missed</strong>:
+                    </p>
+                    <ul>
+                        <li>
+                            It stays on the calendar, red and struck through, so the gap it leaves is still visible.
+                            Clicking it says when it had to be started by. It can't be moved: plan a new pull instead.
+                        </li>
+                        <li>
+                            While its arrival is still ahead, a <em>Missed pulls</em> note at the top of the planner
+                            lists it with the refinery's next planned pull and when to start that one by, or says
+                            nothing else is planned. A drill already running in game on another timer is named
+                            there, with when its chunk is due.
+                        </li>
+                        <li>
+                            <strong>Next Extraction Planned</strong> says so once, to the same webhooks, as
+                            <strong>Planned Pull Missed</strong>: the pull missed, when it had to be started by, and the
+                            next planned pull with the time to start it by, or that it is already running in game.
+                            A drill set on another timer is named with its chunk time. With nothing else planned it
+                            gives the earliest a chunk could arrive if one were started now.
+                        </li>
+                        <li>The planner history records it, with nobody named.</li>
+                    </ul>
+                    <p>
+                        If the pull turns up in game after all, it is matched as usual. One set late for about the same
+                        time went ahead off-plan, and the banner above takes it with Realign and Ignore. Pulls already
+                        past their arrival when you update are left as they were.
                     </p>
 
                     <h4><i class="fas fa-bell"></i> Planner reminders</h4>
@@ -3458,6 +4105,11 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li>
                             If somebody starts an extraction there anyway, the same webhooks are told, and the card is
                             marked until the refinery is resumed.
+                        </li>
+                        <li>
+                            A final pull nobody starts in time is marked missed like any other, and then no longer ends
+                            the refinery's plan: its reminders start again. Mark another pull final if the refinery is
+                            still winding down.
                         </li>
                         <li>Arrival, fracture, jackpot, unstable and the other chunk alerts go out as usual.</li>
                     </ul>
@@ -3810,6 +4462,18 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         Moon managers can open <strong>Moon Analytics</strong>, below. The rest of Analytics is
                         for directors.
                     </p>
+
+                    <h4>
+                        <i class="fas fa-chart-line"></i> My Performance
+                        <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span>
+                    </h4>
+                    <p>
+                        Every member gets the same charts for their own characters, on the Mining Ledger's
+                        <strong>My Performance</strong> tab. The corporation list holds only the corporations
+                        their characters are in, and instead of a player they pick all their characters or one of
+                        them. Miner Activity becomes each of their characters, and the week by day can be split
+                        by character. Nothing on it shows anyone else's mining.
+                    </p>
                 </div>
 
                 <div class="help-card">
@@ -3824,6 +4488,7 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                         <li>{{ trans('mining-manager::help.moon_analytics_per_extraction') }}</li>
                         <li>{{ trans('mining-manager::help.moon_analytics_rigs') }}</li>
                         <li>{{ trans('mining-manager::help.moon_analytics_popularity') }}</li>
+                        <li>{{ trans('mining-manager::help.moon_analytics_by_timezone') }} <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></li>
                     </ul>
                 </div>
 
@@ -3985,14 +4650,14 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                                 <tr>
                                     <td><code>mining-manager:update-extractions</code></td>
                                     <td><span class="badge badge-info">{{ trans('mining-manager::help.schedule_2hours') }}</span></td>
-                                    <td><strong>State system</strong> — refreshes moon extraction data from corporation structure ESI endpoints. Detects manual and auto-fracture notifications (<code>MoonminingLaserFired</code>, <code>MoonminingAutomaticFracture</code>) and director cancellations (<code>MoonminingExtractionCancelled</code>) — cancelled extractions are flagged so the notification watchdog skips them. Answers the question "what does EVE say is happening?". Does <em>not</em> fire moon arrival notifications — that's the notification system below. The same run sends Moon Extraction Cancelled, the Moon Not Rescheduled and Moons Need Planning reminders, Next Pull Can Be Started and Moon Scan Missing, and takes planned pulls off refineries confirmed gone (Refinery Gone).<br>
+                                    <td><strong>State system</strong> — refreshes moon extraction data from corporation structure ESI endpoints. Detects manual and auto-fracture notifications (<code>MoonminingLaserFired</code>, <code>MoonminingAutomaticFracture</code>) and director cancellations (<code>MoonminingExtractionCancelled</code>) — cancelled extractions are flagged so the notification watchdog skips them, and so is a pull a newer one on the same refinery has replaced. Answers the question "what does EVE say is happening?". Does <em>not</em> fire moon arrival notifications — that's the notification system below. The same run sends Moon Extraction Cancelled, the Moon Not Rescheduled and Moons Need Planning reminders, Next Pull Can Be Started and Moon Scan Missing, marks planned pulls nobody started in time as missed and sends Planned Pull Missed, and takes planned pulls off refineries confirmed gone (Refinery Gone).<br>
                                         <small class="text-muted">Options: <code>--structure_id=</code> specific structure, <code>--corporation_id=</code> specific corp, <code>--active-only</code> only active extractions</small>
                                     </td>
                                 </tr>
                                 <tr>
                                     <td><code>mining-manager:check-extraction-arrivals</code></td>
                                     <td><span class="badge badge-danger">Every minute</span></td>
-                                    <td><strong>Notification system</strong> — fires <code>moon_arrival</code> Discord/Slack notifications based on the stored <code>chunk_arrival_time</code>. Pure time arithmetic — does not call ESI. Answers the question "has arrival time passed and we haven't notified yet?". Idempotent via the <code>notification_sent</code> flag — safe to re-run, handles missed cron ticks, handles extractions imported directly as 'ready'. The same run sends Moon Chunk Unstable before a chunk goes unstable, and Extraction Started when Manager Core's fast-poll is not handling it, each once per extraction.<br>
+                                    <td><strong>Notification system</strong> — fires <code>moon_arrival</code> Discord/Slack notifications based on the stored <code>chunk_arrival_time</code>. Pure time arithmetic — does not call ESI. Answers the question "has arrival time passed and we haven't notified yet?". Idempotent via the <code>notification_sent</code> flag — safe to re-run, handles missed cron ticks, handles extractions imported directly as 'ready'. The same run sends Moon Chunk Unstable before a chunk goes unstable, and Extraction Started for any start Manager Core's fast-poll did not announce, each once per extraction. An alert Discord refuses is tried again on a later run while it still applies.<br>
                                         <small class="text-muted">Options: <code>--hours-back=72</code> only notify for arrivals within this window (safety on historical data), <code>--limit=50</code> max dispatches per run, <code>--unstable-warning-hours=2</code> how long before a chunk turns unstable to warn, <code>--dry-run</code> preview without firing</small>
                                     </td>
                                 </tr>
@@ -4013,6 +4678,13 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                                     <td><span class="badge badge-primary">{{ trans('mining-manager::help.schedule_daily') }}</span> 3:00 AM</td>
                                     <td>Warns when a stored extraction status has drifted from what the chunk's own times say it should be. Read-only unless asked.<br>
                                         <small class="text-muted">Options: <code>--fix</code> correct the rows it finds, <code>--days=14</code> how far back to look, <code>--quiet-ok</code> say nothing when all is well</small>
+                                    </td>
+                                </tr>
+                                <tr>
+                                    <td><code>mining-manager:plugin-health</code> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></td>
+                                    <td><span class="badge badge-primary">{{ trans('mining-manager::help.schedule_daily') }}</span> 4:43 AM</td>
+                                    <td>Sends the Plugin Health Report to the webhooks that take it: alerts switched on but reaching nobody, alerts waiting on a plugin that is not installed, and webhooks refusing messages. Sends only when that list changes, and weekly while anything is left, with one all-clear once it empties. Does nothing while no webhook takes it.<br>
+                                        <small class="text-muted">Options: <code>--show</code> print the list here and send nothing, <code>--force</code> send even if nothing has changed</small>
                                     </td>
                                 </tr>
                                 <tr>
@@ -4282,6 +4954,10 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                                     <td>Force refresh all cached prices even if cache is fresh</td>
                                 </tr>
                                 <tr>
+                                    <td><code>mining-manager:cache-prices --manager-core-only</code> <span class="mm-new-badge">{{ trans('mining-manager::help.new_badge') }}</span></td>
+                                    <td>Copy prices from Manager Core and stop. If they can't be copied, nothing else is asked and the cached prices stay</td>
+                                </tr>
+                                <tr>
                                     <td><code>mining-manager:process-ledger --recalculate</code></td>
                                     <td>Reprocess all mining data, recalculating prices and taxes</td>
                                 </tr>
@@ -4536,7 +5212,7 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                                 </tr>
                                 <tr>
                                     <td><strong>System Validation</strong></td>
-                                    <td>Checks what is built into the plugin rather than stored: its ore type IDs, the SDE tables it needs, the SeAT version, and what it uses from Manager Core. <em>After updating SeAT or its SDE.</em></td>
+                                    <td>Checks what is built into the plugin rather than stored: its ore type IDs, the SDE tables it needs, the SeAT version, and what it uses from Manager Core. Its Plugin Health Report card lists alerts reaching nobody and webhooks refusing messages, whether or not a webhook takes the report. <em>After updating SeAT or its SDE, or when an alert never arrives.</em></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Settings Health</strong></td>
@@ -4548,7 +5224,7 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
                                 </tr>
                                 <tr>
                                     <td><strong>Tax Trace</strong></td>
-                                    <td>One character and a month: each daily summary with the profile that taxed the day, the same days worked out again now, the bills, and anything that does not add up. It only reads. <em>When a member asks why their bill says what it does.</em></td>
+                                    <td>One bill, or a character by name or ID over a tax period or a month: each daily summary with the profile that taxed the day, the same days worked out again now, the bills, and anything that does not add up. Download CSV saves it. It only reads. <em>When a member asks why their bill says what it does.</em></td>
                                 </tr>
                                 <tr>
                                     <td><strong>Notification Testing</strong></td>
@@ -4630,6 +5306,9 @@ docker compose -f docker-compose.yml -f docker-compose.mariadb.yml -f docker-com
 @push('javascript')
 <script>
 $(document).ready(function() {
+    // Everything a search shows or hides: the boxes that sit straight inside a section.
+    const searchable = '.help-section > .help-card, .help-section > .whats-new-box, .help-section > .recent-changes-box, .help-section > .warning-box';
+
     // Navigation
     $('.help-nav .nav-link').on('click', function(e) {
         e.preventDefault();
@@ -4647,14 +5326,33 @@ $(document).ready(function() {
         // Update URL hash
         window.location.hash = section;
 
+        // Picking a section ends a search.
+        $('#helpSearch').val('');
+        $('.help-content').removeClass('help-searching');
+        $(searchable).show();
+
         // Scroll to top of content
         $('.help-content').scrollTop(0);
     });
 
-    // Load section from URL hash
+    // Load section from URL hash. A card's id opens the section holding it
+    // and scrolls to the card, so other pages can link straight to one.
     if (window.location.hash) {
         const hash = window.location.hash.substring(1);
-        $(`.help-nav .nav-link[data-section="${hash}"]`).click();
+        const $nav = $('.help-nav .nav-link').filter(function () { return $(this).data('section') === hash; });
+
+        if ($nav.length) {
+            $nav.click();
+        } else {
+            const card = document.getElementById(hash);
+            const section = card ? $(card).closest('.help-section').attr('id') : null;
+
+            if (section) {
+                $('.help-nav .nav-link').filter(function () { return $(this).data('section') === section; }).click();
+                window.location.hash = hash;
+                card.scrollIntoView();
+            }
+        }
     }
 
     // Links inside a section that open another section
@@ -4669,21 +5367,39 @@ $(document).ready(function() {
         $(this).closest('.faq-item').toggleClass('open');
     });
 
-    // Search functionality
+    // A missing plugin pulses a few times as it comes into view, then stays
+    // marked. A section is hidden until it is picked, so each box waits
+    // until it can be seen.
+    if ('IntersectionObserver' in window) {
+        const pulse = new IntersectionObserver(function(entries) {
+            entries.forEach(function(entry) {
+                if (entry.isIntersecting) {
+                    entry.target.classList.add('eco-pulsing');
+                    pulse.unobserve(entry.target);
+                }
+            });
+        }, { threshold: 0.5 });
+        document.querySelectorAll('.eco-pulse').forEach(function(el) {
+            pulse.observe(el);
+        });
+    }
+
+    // Search. Every section is searched, not only the open one.
     let searchTimeout;
     $('#helpSearch').on('input', function() {
         clearTimeout(searchTimeout);
         const query = $(this).val().toLowerCase();
 
-        if (query.length < 2) {
-            $('.help-card').show();
-            return;
-        }
-
         searchTimeout = setTimeout(() => {
-            $('.help-card').each(function() {
-                const text = $(this).text().toLowerCase();
-                $(this).toggle(text.includes(query));
+            if (query.length < 2) {
+                $('.help-content').removeClass('help-searching');
+                $(searchable).show();
+                return;
+            }
+
+            $('.help-content').addClass('help-searching');
+            $(searchable).each(function() {
+                $(this).toggle($(this).text().toLowerCase().includes(query));
             });
         }, 300);
     });

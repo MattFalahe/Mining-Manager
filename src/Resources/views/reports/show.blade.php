@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.reports'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     .report-type-badge {
         padding: 5px 12px;
@@ -377,6 +377,12 @@
                             <td class="text-right">{{ number_format($reportData['taxes']['total_paid'], 2) }} ISK</td>
                         </tr>
                         @endif
+                        @if(($reportData['taxes']['waived'] ?? 0) > 0)
+                        <tr>
+                            <td><i class="fas fa-hand-holding-usd text-muted"></i> {{ trans('mining-manager::reports.total_waived') }}</td>
+                            <td class="text-right">{{ number_format($reportData['taxes']['waived'], 2) }} ISK</td>
+                        </tr>
+                        @endif
                         @if(isset($reportData['taxes']['unpaid']) && $reportData['taxes']['unpaid'] > 0)
                         <tr>
                             <td><i class="fas fa-exclamation-circle text-danger"></i> {{ trans('mining-manager::reports.total_outstanding') }}</td>
@@ -423,6 +429,15 @@
 @push('javascript')
 <script>
 $(document).ready(function() {
+    // AdminLTE's content wrapper traps a modal under its own backdrop, so each
+    // one moves to <body> as it opens, taking the plugin's classes with it for
+    // its styles.
+    $(document).on('show.bs.modal', '#sendDiscordModal', function () {
+        if (!$(this).parent().is('body')) {
+            $(this).addClass('mining-manager-wrapper mining-dashboard').appendTo('body');
+        }
+    });
+
     // Delete report
     $('.delete-report').on('click', function() {
         const reportId = $(this).data('report-id');

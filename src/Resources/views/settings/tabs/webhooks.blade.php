@@ -278,6 +278,11 @@
                                                     <i class="fas fa-satellite-dish"></i>
                                                 </span>
                                             @endif
+                                            @if($webhook->notify_plugin_health ?? false)
+                                                <span class="badge badge-info" title="Plugin Health Report">
+                                                    <i class="fas fa-heartbeat"></i>
+                                                </span>
+                                            @endif
                                         </div>
                                     </td>
                                     <td>
@@ -662,7 +667,7 @@
 
                         <hr class="my-2">
                         <small class="text-muted d-block mb-1"><strong>Plugin Health</strong></small>
-                        <small class="text-muted d-block mb-2">Something is stopping Mining Manager from valuing things properly. Worth a channel somebody reads.</small>
+                        <small class="text-muted d-block mb-2">Something is stopping Mining Manager from valuing things properly, or its alerts from reaching anyone. Worth a channel somebody reads.</small>
 
                         <div class="custom-control custom-checkbox">
                             <input type="checkbox" class="custom-control-input" id="notify-price-provider" name="notify_price_provider" value="1">
@@ -676,6 +681,14 @@
                             <label class="custom-control-label" for="notify-moon-scan-missing">
                                 <i class="fas fa-satellite-dish text-warning"></i>
                                 Moon Scan Missing
+                            </label>
+                        </div>
+                        <div class="custom-control custom-checkbox">
+                            <input type="checkbox" class="custom-control-input" id="notify-plugin-health" name="notify_plugin_health" value="1">
+                            <label class="custom-control-label" for="notify-plugin-health">
+                                <i class="fas fa-heartbeat text-info"></i>
+                                Plugin Health Report
+                                <small class="text-muted d-block">Alerts that reach nobody, and webhooks refusing messages. Sent when that changes, and weekly while anything is left.</small>
                             </label>
                         </div>
                     </div>

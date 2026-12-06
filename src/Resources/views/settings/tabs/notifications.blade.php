@@ -201,7 +201,7 @@
                     'next_extraction_planned' => [
                         'label' => 'Next Extraction Planned',
                         'icon' => 'fas fa-calendar-check text-primary',
-                        'desc' => 'The Moon Extraction Planner nudge — fired AFTER a chunk becomes ready, announcing the refinery\'s next planned pull so a director re-fires the drill on schedule. A pull planned more than 56 days ahead, longer than an extraction can run, cannot be set up yet: the message says from when it can, and posts again at that time. Points at the Moon Planner. Standalone.',
+                        'desc' => 'The Moon Extraction Planner nudge — fired AFTER a chunk becomes ready, announcing the refinery\'s next planned pull so a director re-fires the drill on schedule. A pull planned more than 56 days ahead, longer than an extraction can run, cannot be set up yet: the message says from when it can, and posts again at that time. A planned pull nobody started in game in time is posted here once as Planned Pull Missed, with the refinery\'s next planned pull. Points at the Moon Planner. Standalone.',
                         'scope' => 'general',
                         'has_role_ping' => true,
                         'has_user_ping' => false,
@@ -270,6 +270,15 @@
                         'label' => 'Moon Scan Missing',
                         'icon' => 'fas fa-satellite-dish text-warning',
                         'desc' => 'Moons your refineries drill that have no scan in SeAT. Their chunks are valued from the game\'s notices instead, only once the first notice is in, and the simulator, Find Moons and the quality ratings cannot see them. One message when a refinery with a moon drill is found on such a moon, when an extraction starts there and when a pull is planned there, and daily as well if you switch that on below. Standalone.',
+                        'scope' => 'general',
+                        'has_role_ping' => true,
+                        'has_user_ping' => false,
+                        'has_show_amount' => false,
+                    ],
+                    'plugin_health' => [
+                        'label' => 'Plugin Health Report',
+                        'icon' => 'fas fa-heartbeat text-info',
+                        'desc' => 'One list of what is keeping alerts from reaching people: alerts switched on but bound to no webhook, alerts that need Manager Core or Structure Manager while bound here, and webhooks whose last delivery failed. Checked daily, sent when the list changes and weekly while anything is left, with one all-clear once it empties. Goes to every webhook that takes it, whatever its corporation. Never by EVE mail. Standalone.',
                         'scope' => 'general',
                         'has_role_ping' => true,
                         'has_user_ping' => false,
@@ -752,6 +761,7 @@
                         'tax_outstanding_digest' => ['label' => 'Outstanding Mining Tax (digest)', 'icon' => 'fas fa-clipboard-list text-warning'],
                         'price_provider' => ['label' => 'Price Provider Trouble', 'icon' => 'fas fa-coins text-danger'],
                         'moon_scan_missing' => ['label' => 'Moon Scan Missing', 'icon' => 'fas fa-satellite-dish text-warning'],
+                        'plugin_health' => ['label' => 'Plugin Health Report', 'icon' => 'fas fa-heartbeat text-info'],
                         'theft_detected' => ['label' => 'Theft Detected', 'icon' => 'fas fa-exclamation-triangle text-warning'],
                         'critical_theft' => ['label' => 'Critical Theft', 'icon' => 'fas fa-skull-crossbones text-danger'],
                         'active_theft' => ['label' => 'Active Theft', 'icon' => 'fas fa-bolt text-danger'],
@@ -883,8 +893,9 @@
                 reacts to the in-game <code>MoonminingExtractionStarted</code> notification in ~2 minutes.
                 <strong>SeAT-native</strong> waits for the corp moon-extraction endpoint to refresh
                 (~30 min cache), then for the in-game notification that names who started it, for
-                up to six hours. The two paths are mutually exclusive — only one fires, so there are
-                no duplicate notifications.
+                up to six hours. Only one alert goes out per extraction. With Manager Core, the
+                scheduled check still runs behind fast-poll and sends any alert fast-poll could not
+                deliver.
                 @if(!$mmFastPollAvailable)
                     <span class="d-block mt-1 text-warning">
                         <i class="fas fa-info-circle"></i>
@@ -1022,6 +1033,14 @@ $(document).ready(function() {
         @endif
     }
 
+    // Role names are whatever someone with Manage Roles typed on Discord, so
+    // they are escaped before they go into the picker's markup.
+    function escapeHtml(s) {
+        return String(s).replace(/[&<>"']/g, function (c) {
+            return ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c];
+        });
+    }
+
     function renderInlineRolePickerBody($body, res, pickerId) {
         if (!res.roles || res.roles.length === 0) {
             $body.html(`
@@ -1032,8 +1051,16 @@ $(document).ready(function() {
             return;
         }
 
+        const sourcesOf = function (r) {
+            return (r.sources && r.sources.length) ? r.sources : [r.source];
+        };
+
+        // A role in two sources counts under both, because narrowing to a
+        // source has to show all of it.
         const perSource = {};
-        res.roles.forEach(function (r) { perSource[r.source] = (perSource[r.source] || 0) + 1; });
+        res.roles.forEach(function (r) {
+            sourcesOf(r).forEach(function (s) { perSource[s] = (perSource[s] || 0) + 1; });
+        });
         const sourceLabels = {
             'discord-roles-table':  'SeAT Broadcast',
             'seat-connector':       'SeAT Connector',
@@ -1087,12 +1114,12 @@ $(document).ready(function() {
                 ? `<span class="badge badge-secondary" style="color:#fff; font-weight:600; font-size:0.65rem; padding:2px 6px; margin-left:2px;" title="Also in: ${alsoIn.map(s => sourceLabels[s]||s).join(', ')}">+${alsoIn.length}</span>`
                 : '';
             html += `<button type="button" class="btn btn-sm btn-outline-primary js-mm-role-pick-btn"
-                data-role-id="${r.id}"
-                data-role-name="${r.name}"
-                data-source="${primarySrc}"
+                data-role-id="${escapeHtml(r.id)}"
+                data-role-name="${escapeHtml(r.name)}"
+                data-sources="${escapeHtml(sourcesOf(r).join(' '))}"
                 style="text-align:left;">
-                ${dot}${r.name}
-                <small style="opacity:0.55; margin-left:4px;">#${r.id.slice(-6)}</small>
+                ${dot}${escapeHtml(r.name)}
+                <small style="opacity:0.55; margin-left:4px;">#${escapeHtml(String(r.id).slice(-6))}</small>
                 ${primaryBadge}${extraBadge}
             </button>`;
         });
@@ -1104,9 +1131,9 @@ $(document).ready(function() {
             const textV = ($('#' + filterId).val() || '').toLowerCase();
             const srcV  = $('#' + sourceFilterId).val() || '';
             $('#' + listId + ' .js-mm-role-pick-btn').each(function () {
-                const n = ($(this).data('role-name') + ' ' + $(this).data('role-id')).toLowerCase();
-                const s = $(this).data('source');
-                $(this).toggle(n.includes(textV) && (!srcV || s === srcV));
+                const n = ($(this).attr('data-role-name') + ' ' + $(this).attr('data-role-id')).toLowerCase();
+                const s = ($(this).attr('data-sources') || '').split(' ');
+                $(this).toggle(n.includes(textV) && (!srcV || s.indexOf(srcV) !== -1));
             });
         };
         $('#' + filterId).on('input', applyFilter);

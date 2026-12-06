@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.moon_extractions'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 @endpush
 
 @section('full')
@@ -60,6 +60,34 @@
             </a>
         </div>
     </div>
+
+    @if($canExportMoons ?? false)
+    <div class="card card-dark mb-3 moon-export-card">
+        <div class="card-header">
+            <h3 class="card-title">
+                <i class="fas fa-file-export"></i> {{ trans('mining-manager::moons.export_title') }}
+            </h3>
+        </div>
+        <div class="card-body">
+            <p class="mb-2">{{ trans('mining-manager::moons.export_desc') }}</p>
+            <form method="GET" action="{{ route('mining-manager.moon.export') }}" class="form-inline">
+                <div class="custom-control custom-checkbox mr-3 mb-2">
+                    <input type="checkbox" class="custom-control-input" id="moon-export-metenox" name="metenox" value="1" checked>
+                    <label class="custom-control-label" for="moon-export-metenox">{{ trans('mining-manager::moons.export_include_metenox') }}</label>
+                </div>
+                <button type="submit" name="format" value="xlsx" class="btn btn-mm-primary mr-2 mb-2">
+                    <i class="fas fa-file-excel"></i> {{ trans('mining-manager::moons.export_xlsx') }}
+                </button>
+                <button type="submit" name="format" value="pdf" class="btn btn-mm-primary mr-2 mb-2">
+                    <i class="fas fa-file-pdf"></i> {{ trans('mining-manager::moons.export_pdf') }}
+                </button>
+                <button type="submit" name="format" value="csv" class="btn btn-secondary mb-2">
+                    <i class="fas fa-file-csv"></i> {{ trans('mining-manager::moons.export_csv') }}
+                </button>
+            </form>
+        </div>
+    </div>
+    @endif
 
     {{-- SUMMARY STATISTICS --}}
     <div class="row">

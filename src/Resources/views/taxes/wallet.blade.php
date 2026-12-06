@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.tax_management'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 @include('mining-manager::taxes.partials.datatables-styles')
 @endpush
 
@@ -156,6 +156,19 @@
             <div class="card card-dark">
                 <div class="card-header">
                     <h3 class="card-title">{{ trans('mining-manager::taxes.wallet_transactions') }}</h3>
+                    {{-- Pending is the work queue. A payment leaves it once it is
+                         applied, so All is where an assigned one can be undone. --}}
+                    @php $walletPending = ($status ?? 'pending') === 'pending'; @endphp
+                    <div class="card-tools">
+                        <div class="btn-group btn-group-sm" role="group">
+                            <a href="{{ route('mining-manager.taxes.wallet', array_filter(['show_legacy' => ($showLegacy ?? false) ? 1 : null])) }}" class="btn btn-outline-primary {{ $walletPending ? 'active' : '' }}">
+                                <i class="fas fa-hourglass-half"></i> {{ trans('mining-manager::taxes.pending') }}
+                            </a>
+                            <a href="{{ route('mining-manager.taxes.wallet', array_filter(['status' => 'all', 'show_legacy' => ($showLegacy ?? false) ? 1 : null])) }}" class="btn btn-outline-primary {{ $walletPending ? '' : 'active' }}">
+                                <i class="fas fa-list"></i> {{ trans('mining-manager::taxes.wallet_filter_all') }}
+                            </a>
+                        </div>
+                    </div>
                 </div>
                 <div class="card-body p-0">
                     <table class="table table-dark table-striped" id="walletTable">
@@ -236,6 +249,11 @@
                                     @endif
                                     <button class="btn btn-sm btn-danger" onclick="dismissTransaction({{ $transaction->id }})" title="{{ trans('mining-manager::taxes.dismiss') }}">
                                         <i class="fas fa-times"></i>
+                                    </button>
+                                    @endif
+                                    @if(($transaction->undoable ?? false) && (($isDirector ?? false) || ($isAdmin ?? false)))
+                                    <button class="btn btn-sm btn-outline-warning" onclick="unassignTransaction({{ $transaction->id }})" title="{{ trans('mining-manager::taxes.unassign') }}">
+                                        <i class="fas fa-undo"></i>
                                     </button>
                                     @endif
                                 </td>
@@ -363,6 +381,26 @@ function dismissTransaction(id) {
         },
         error: function(xhr) {
             mmError(xhr, 'Dismiss failed');
+        }
+    });
+}
+
+{{-- Take a payment assigned by hand back off its invoices --}}
+function unassignTransaction(id) {
+    if (!confirm(@json(trans('mining-manager::taxes.unassign_confirm')))) return;
+    $.ajax({
+        url: '{{ route("mining-manager.taxes.wallet.unassign") }}',
+        type: 'POST',
+        data: {
+            _token: '{{ csrf_token() }}',
+            transaction_id: id
+        },
+        success: function(response) {
+            toastr.success(response.message || @json(trans('mining-manager::taxes.unassign')));
+            setTimeout(function() { location.reload(); }, 1200);
+        },
+        error: function(xhr) {
+            mmError(xhr, @json(trans('mining-manager::taxes.unassign_failed')));
         }
     });
 }
@@ -598,7 +636,7 @@ $(document).on('change', '#rpTaxId', function() {
                                 $period = $tax->period_start
                                     ? $tax->period_start->format('M d') . ' - ' . $tax->period_end->format('M d, Y')
                                     : ($tax->month ? $tax->month->format('M Y') : 'Unknown');
-                                $remaining = (float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0);
+                                $remaining = $tax->getRemainingBalance();
                                 $statusBadge = $tax->status === 'overdue' ? '(overdue)' : ($tax->status === 'partial' ? '(partial)' : '');
                             @endphp
                             <option value="{{ $tax->id }}" data-remaining="{{ $remaining }}">
@@ -696,11 +734,11 @@ $(document).on('change', '#rpTaxId', function() {
                                         @php
                                             $charName = $tax->character_name;
                                             $period = $tax->period_start ? $tax->period_start->format('M d') . ' - ' . $tax->period_end->format('M d, Y') : ($tax->month ? $tax->month->format('M Y') : 'Unknown');
-                                            $remaining = (float)$tax->amount_owed - (float)($tax->amount_paid ?? 0);
+                                            $remaining = $tax->getRemainingBalance();
                                             $statusBadge = $tax->status === 'overdue' ? '(overdue)' : ($tax->status === 'partial' ? '(partial)' : '');
                                         @endphp
                                         <option value="{{ $tax->id }}"
-                                                data-amount="{{ $tax->amount_owed }}"
+                                                data-amount="{{ $tax->getAmountDue() }}"
                                                 data-remaining="{{ $remaining }}">
                                             {{ $statusBadge }} {{ $charName }} &mdash; {{ $period }} &mdash; {{ number_format($remaining, 2) }} ISK remaining
                                         </option>

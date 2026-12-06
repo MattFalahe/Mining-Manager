@@ -160,6 +160,19 @@ class PaymentAllocationService
             return $result;
         }
 
+        // A bill a director let off owes nothing, but its payment code stays
+        // live, so a member can still quote it. That payment is treated as one
+        // that named no bill: it goes to what they do owe, or is held.
+        if ($primaryTaxId !== null && $this->isWrittenOff($primaryTaxId)) {
+            Log::info('Mining Manager: payment named a bill that was let off, so it goes to their open bills or balance instead', [
+                'transaction_id' => $transactionId,
+                'character_id' => $payerCharacterId,
+                'tax_id' => $primaryTaxId,
+            ]);
+
+            $primaryTaxId = null;
+        }
+
         $eligibleCharacterIds = $this->eligibleCharacterIds($payerCharacterId, $acceptAlts);
 
         DB::transaction(function () use (
@@ -179,6 +192,13 @@ class PaymentAllocationService
                     'matched_at' => Carbon::now(),
                 ]);
             } catch (QueryException $e) {
+                // Only a duplicate key means another path has the payment. A
+                // lock timeout or a deadlock is a failure, and saying "already
+                // claimed" for it hid the real error.
+                if ((int) ($e->errorInfo[1] ?? 0) !== 1062) {
+                    throw $e;
+                }
+
                 $result['reason'] = 'already_claimed';
                 Log::info("Mining Manager: transaction {$transactionId} already claimed, skipping double-credit attempt");
 
@@ -201,11 +221,13 @@ class PaymentAllocationService
 
                 $tax = MiningTax::where('id', $taxId)->lockForUpdate()->first();
 
-                if (!$tax) {
+                // Read again under the lock: it may have been let off since
+                // the list was built.
+                if (!$tax || in_array($tax->status, MiningTax::WRITTEN_OFF_STATUSES, true)) {
                     continue;
                 }
 
-                $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                $outstanding = $tax->getRemainingBalance();
 
                 if ($outstanding < self::SETTLED_TOLERANCE) {
                     continue;
@@ -347,7 +369,7 @@ class PaymentAllocationService
                     continue;
                 }
 
-                $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                $outstanding = $tax->getRemainingBalance();
 
                 if ($outstanding < self::SETTLED_TOLERANCE) {
                     continue;
@@ -413,6 +435,13 @@ class PaymentAllocationService
         return $result;
     }
 
+    protected function isWrittenOff(int $taxId): bool
+    {
+        return MiningTax::where('id', $taxId)
+            ->whereIn('status', MiningTax::WRITTEN_OFF_STATUSES)
+            ->exists();
+    }
+
     /**
      * Ordered list of invoice ids a payment should try to settle.
      *
@@ -466,7 +495,7 @@ class PaymentAllocationService
     protected function creditTax(MiningTax $tax, float $slice, ?int $transactionId, $transactionDate): void
     {
         $newPaid = round((float) ($tax->amount_paid ?? 0) + $slice, 2);
-        $settled = ((float) $tax->amount_owed - $newPaid) < self::SETTLED_TOLERANCE;
+        $settled = ($tax->getAmountDue() - $newPaid) < self::SETTLED_TOLERANCE;
 
         // Credit drawdowns have no wallet transaction behind them, so leave the
         // column null rather than writing a zero that reads like a real id.
@@ -511,7 +540,7 @@ class PaymentAllocationService
                 return;
             }
 
-            $outstanding = round((float) $locked->amount_owed - (float) ($locked->amount_paid ?? 0), 2);
+            $outstanding = $locked->getRemainingBalance();
 
             if ($outstanding < self::SETTLED_TOLERANCE) {
                 return;
@@ -581,12 +610,272 @@ class PaymentAllocationService
     }
 
     /**
+     * Take the wallet payments and held credit off a bill a director is
+     * setting back to Unpaid or Overdue, and hold them for the member instead.
+     *
+     * The money stays the member's: applyReopenedCredits() pays their open
+     * bills with it on the next wallet check, oldest first, which may be this
+     * bill again. Each slice keeps its payment's transaction id, so undoing
+     * that payment later still finds every part of it.
+     *
+     * Call inside the caller's transaction, with the bill locked.
+     *
+     * @return float how much was taken off
+     */
+    public function holdPaymentsOfReopenedBill(MiningTax $tax, ?int $actorId = null, ?string $notes = null): float
+    {
+        return $this->holdPaymentsOfBill($tax, false, $actorId, $notes);
+    }
+
+    /**
+     * Take everything paid on a bill a director is letting off, waived or
+     * exempted, and hold it for the member, the same way as for a reopened
+     * bill. A bill nobody owes keeps none of the member's money, so what was
+     * recorded by hand goes too: Mark as Paid is for ISK that reached the
+     * wallet by a route the wallet check can't see.
+     *
+     * Only a payment credited before payments were recorded one by one has
+     * nothing to move, and stays on the bill.
+     *
+     * Call inside the caller's transaction, with the bill locked.
+     *
+     * @return float how much was taken off
+     */
+    public function holdPaymentsOfLetOffBill(MiningTax $tax, ?int $actorId = null, ?string $notes = null): float
+    {
+        return $this->holdPaymentsOfBill($tax, true, $actorId, $notes);
+    }
+
+    /**
+     * Take what was paid on a bill beyond what is due on it now that part of
+     * it was waived, and hold it for the member the same way as for a bill
+     * let off whole. Only the excess moves, newest payment first, so what is
+     * left on the bill is still what the member paid towards their share.
+     * A payment cut in two keeps its transaction id on both halves, so
+     * undoing it later still finds every part of it.
+     *
+     * Call inside the caller's transaction, with the bill locked.
+     *
+     * @return float how much was taken off
+     */
+    public function holdExcessOfPartWaivedBill(MiningTax $tax, float $excess, ?int $actorId = null, ?string $notes = null): float
+    {
+        $excess = round($excess, 2);
+
+        if ($excess < self::SETTLED_TOLERANCE) {
+            return 0.0;
+        }
+
+        $slices = PaymentAllocation::where('mining_tax_id', $tax->id)
+            ->orderByDesc('allocated_at')
+            ->orderByDesc('id')
+            ->lockForUpdate()
+            ->get();
+
+        $held = [];
+        $moved = 0.0;
+
+        foreach ($slices as $slice) {
+            $need = round($excess - $moved, 2);
+
+            if ($need < 0.01) {
+                break;
+            }
+
+            $amount = round((float) $slice->amount, 2);
+            $take = round(min($amount, $need), 2);
+
+            if ($take <= 0) {
+                continue;
+            }
+
+            if ($take >= $amount) {
+                $slice->delete();
+            } else {
+                $slice->update(['amount' => round($amount - $take, 2)]);
+            }
+
+            $key = $slice->character_id . ':' . ($slice->transaction_id ?? '');
+            $held[$key] = [
+                'character_id' => (int) $slice->character_id,
+                'transaction_id' => $slice->transaction_id,
+                'amount' => round(($held[$key]['amount'] ?? 0) + $take, 2),
+            ];
+            $moved = round($moved + $take, 2);
+        }
+
+        foreach ($held as $group) {
+            PaymentCredit::create([
+                'character_id' => $group['character_id'],
+                'transaction_id' => $group['transaction_id'],
+                'amount' => $group['amount'],
+                'remaining' => $group['amount'],
+                'source' => PaymentCredit::SOURCE_REOPENED,
+                'created_by' => $actorId,
+                'notes' => $notes,
+            ]);
+        }
+
+        if ($moved > 0) {
+            Log::info('Mining Manager: payments beyond what is due taken off a bill waived in part and held for the member', [
+                'tax_id' => (int) $tax->id,
+                'character_id' => (int) $tax->character_id,
+                'amount' => $moved,
+            ]);
+        }
+
+        return $moved;
+    }
+
+    private function holdPaymentsOfBill(MiningTax $tax, bool $byHandToo, ?int $actorId, ?string $notes): float
+    {
+        // Reopening is how Mark as Paid is undone, so what was recorded by
+        // hand is the caller's to take off rather than the member's to keep.
+        $slices = PaymentAllocation::where('mining_tax_id', $tax->id)
+            ->when(!$byHandToo, fn ($query) => $query->where(
+                fn ($q) => $q->whereNotNull('transaction_id')->orWhereNotNull('credit_id')
+            ))
+            ->lockForUpdate()
+            ->get();
+
+        if ($slices->isEmpty()) {
+            return 0.0;
+        }
+
+        $moved = 0.0;
+
+        foreach ($slices->groupBy(fn ($slice) => $slice->character_id . ':' . ($slice->transaction_id ?? '')) as $group) {
+            $amount = round((float) $group->sum('amount'), 2);
+            $first = $group->first();
+
+            PaymentCredit::create([
+                'character_id' => (int) $first->character_id,
+                'transaction_id' => $first->transaction_id,
+                'amount' => $amount,
+                'remaining' => $amount,
+                'source' => PaymentCredit::SOURCE_REOPENED,
+                'created_by' => $actorId,
+                'notes' => $notes,
+            ]);
+
+            $moved = round($moved + $amount, 2);
+        }
+
+        PaymentAllocation::whereIn('id', $slices->pluck('id'))->delete();
+
+        Log::info('Mining Manager: payments taken off a bill and held for the member', [
+            'tax_id' => (int) $tax->id,
+            'character_id' => (int) $tax->character_id,
+            'amount' => $moved,
+            'bill' => $byHandToo ? 'let off' : 'reopened',
+        ]);
+
+        return $moved;
+    }
+
+    /**
+     * Pay open bills with what holdPaymentsOfReopenedBill() took off, oldest
+     * bill first, for the wallet check to run. Other held credit is left for
+     * the next bill raised, as it always was.
+     *
+     * Credit no open bill can take stays held, and is tried again on the next
+     * check. The next bill raised draws it down as well.
+     *
+     * @return array{credits: int, applied: float, bills: int}
+     */
+    public function applyReopenedCredits(?int $actorId = null): array
+    {
+        $result = ['credits' => 0, 'applied' => 0.0, 'bills' => 0];
+
+        $acceptAlts = (bool) ($this->settings->getPaymentSettings()['accept_alt_characters'] ?? true);
+
+        $creditIds = PaymentCredit::where('source', PaymentCredit::SOURCE_REOPENED)
+            ->where('remaining', '>=', self::SETTLED_TOLERANCE)
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->pluck('id');
+
+        foreach ($creditIds as $creditId) {
+            DB::transaction(function () use ($creditId, $actorId, $acceptAlts, &$result) {
+                $credit = PaymentCredit::where('id', $creditId)->lockForUpdate()->first();
+
+                if (!$credit || round((float) $credit->remaining, 2) < self::SETTLED_TOLERANCE) {
+                    return;
+                }
+
+                $eligibleCharacterIds = $this->eligibleCharacterIds((int) $credit->character_id, $acceptAlts);
+                $used = false;
+
+                foreach ($this->buildTargetList(null, $eligibleCharacterIds, true) as $taxId) {
+                    $remaining = round((float) $credit->remaining, 2);
+
+                    if ($remaining < self::SETTLED_TOLERANCE) {
+                        break;
+                    }
+
+                    $tax = MiningTax::where('id', $taxId)->lockForUpdate()->first();
+
+                    if (!$tax || !in_array($tax->status, ['unpaid', 'overdue', 'partial'], true)) {
+                        continue;
+                    }
+
+                    $outstanding = $tax->getRemainingBalance();
+
+                    if ($outstanding < self::SETTLED_TOLERANCE) {
+                        continue;
+                    }
+
+                    $slice = round(min($remaining, $outstanding), 2);
+
+                    $credit->update(['remaining' => round($remaining - $slice, 2)]);
+
+                    $this->creditTax($tax, $slice, $credit->transaction_id, Carbon::now());
+
+                    PaymentAllocation::create([
+                        'transaction_id' => $credit->transaction_id,
+                        'credit_id' => $credit->id,
+                        'mining_tax_id' => $tax->id,
+                        'character_id' => (int) $credit->character_id,
+                        'amount' => $slice,
+                        'source' => PaymentAllocation::SOURCE_CREDIT,
+                        'allocated_by' => $actorId,
+                        'notes' => 'Given back from payments taken off a reopened bill',
+                        'allocated_at' => Carbon::now(),
+                    ]);
+
+                    $note = Carbon::now()->format('Y-m-d H:i') . ' - ' . number_format($slice, 0)
+                        . ' ISK paid from payments taken off a reopened bill.';
+                    $tax->update(['notes' => $tax->notes ? $tax->notes . "\n\n" . $note : $note]);
+
+                    $result['applied'] = round($result['applied'] + $slice, 2);
+                    $result['bills']++;
+                    $used = true;
+                }
+
+                if ($used) {
+                    $result['credits']++;
+                }
+            });
+        }
+
+        if ($result['applied'] > 0) {
+            Log::info('Mining Manager: paid open bills with payments taken off reopened bills', $result);
+        }
+
+        return $result;
+    }
+
+    /**
      * Undo everything a payment did.
      *
      * Refuses when part of the surplus it generated has already been spent on
      * another invoice, because unwinding that would mean silently reopening an
      * invoice the member has since been told is settled. In that case the
      * credit has to be dealt with first.
+     *
+     * Money taken off a reopened bill is different: it is this payment
+     * settling bills again, not surplus, so what it paid back is undone with
+     * the rest, the same as the bills the payment settled directly.
      *
      * @return array  reversed, reason, invoices
      */
@@ -599,17 +888,31 @@ class PaymentAllocationService
         ];
 
         DB::transaction(function () use ($transactionId, $actorId, &$result) {
-            $credit = PaymentCredit::where('transaction_id', $transactionId)->lockForUpdate()->first();
+            // More than one when part of the payment was taken off a reopened
+            // bill: the surplus held when it arrived, and what came off.
+            $credits = PaymentCredit::where('transaction_id', $transactionId)->lockForUpdate()->get();
+            $reopenedIds = $credits->where('source', PaymentCredit::SOURCE_REOPENED)->pluck('id')->all();
 
-            if ($credit && round((float) $credit->remaining, 2) < round((float) $credit->amount, 2)) {
+            if ($credits->contains(fn ($credit) => $credit->source !== PaymentCredit::SOURCE_REOPENED
+                && round((float) $credit->remaining, 2) < round((float) $credit->amount, 2))) {
                 $result['reason'] = 'credit_partially_spent';
 
                 return;
             }
 
             $allocations = PaymentAllocation::where('transaction_id', $transactionId)
-                ->whereNull('credit_id')
+                ->where(fn ($q) => $q->whereNull('credit_id')->orWhereIn('credit_id', $reopenedIds))
                 ->get();
+
+            // A payment credited before payments were recorded one by one has
+            // a claim and nothing else. Releasing the claim would put it back
+            // on the pending list with its money still on the bill, ready to
+            // be credited a second time.
+            if ($allocations->isEmpty() && $credits->isEmpty()) {
+                $result['reason'] = 'nothing_recorded';
+
+                return;
+            }
 
             foreach ($allocations as $allocation) {
                 $tax = MiningTax::where('id', $allocation->mining_tax_id)->lockForUpdate()->first();
@@ -619,7 +922,7 @@ class PaymentAllocationService
                 }
 
                 $newPaid = round(max(0, (float) ($tax->amount_paid ?? 0) - (float) $allocation->amount), 2);
-                $settled = ((float) $tax->amount_owed - $newPaid) < self::SETTLED_TOLERANCE;
+                $settled = ($tax->getAmountDue() - $newPaid) < self::SETTLED_TOLERANCE;
 
                 $tax->update([
                     'amount_paid' => $newPaid,
@@ -631,9 +934,13 @@ class PaymentAllocationService
                 // An invoice that is no longer settled needs a live code again,
                 // otherwise the member has nothing to quote on their next payment.
                 if (!$settled) {
+                    // Whichever payment had closed it: a later one may have
+                    // settled the bill, and the one undone here reopens it.
+                    // MANUAL is the marker older versions left on a payment
+                    // assigned by hand, never a code anyone could pay with.
                     TaxCode::where('mining_tax_id', $tax->id)
                         ->where('status', 'used')
-                        ->where('transaction_id', $transactionId)
+                        ->where('code', '!=', 'MANUAL')
                         ->update([
                             'status' => 'active',
                             'used_at' => null,
@@ -647,16 +954,12 @@ class PaymentAllocationService
                 ];
             }
 
-            // Scoped to the direct allocations. A credit drawdown carries the
+            // Only what was undone above. A drawdown of the surplus carries the
             // same transaction id but belongs to whatever invoice it later went
             // to, and the guard above already refused when any of it was spent.
-            PaymentAllocation::where('transaction_id', $transactionId)
-                ->whereNull('credit_id')
-                ->delete();
+            PaymentAllocation::whereIn('id', $allocations->pluck('id'))->delete();
 
-            if ($credit) {
-                $credit->delete();
-            }
+            PaymentCredit::whereIn('id', $credits->pluck('id'))->delete();
 
             ProcessedTransaction::where('transaction_id', $transactionId)->delete();
 

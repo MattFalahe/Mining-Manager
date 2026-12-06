@@ -7,6 +7,7 @@
 
     Expects $blueprints: the list from MoonRotationService::listForCorporation.
 --}}
+@include('mining-manager::moon.partials._value_view')
 <div class="modal fade" id="blueprintApplyModal" tabindex="-1" role="dialog">
     <div class="modal-dialog modal-lg" role="document">
         <div class="modal-content bg-dark text-light">
@@ -63,6 +64,8 @@
                         <tbody></tbody>
                     </table>
                 </div>
+
+                <div class="mm-value-view" id="ba-value"></div>
             </div>
             <div class="modal-footer">
                 <button type="button" class="btn btn-sm btn-secondary" data-dismiss="modal">Cancel</button>
@@ -80,6 +83,7 @@ window.BlueprintApply = (function () {
     const CSRF = '{{ csrf_token() }}';
     const BASE = '{{ route('mining-manager.moon.blueprints') }}';
     const PLANNER = '{{ route('mining-manager.moon.planner') }}';
+    const PROJECTION = '{{ route('mining-manager.moon.blueprints.projection') }}';
     let list = @json($blueprints ?? []);
     let previewed = null;   // the start and cycles the table on screen came from
     let previewTimer = null;
@@ -108,6 +112,23 @@ window.BlueprintApply = (function () {
         $('#ba-removals').hide().find('tbody').empty();
         $('#ba-table').hide().find('tbody').empty();
         $('#ba-summary').hide();
+        $('#ba-value').empty();
+    }
+
+    // Values at least two cycles, so a one-cycle apply still shows what the
+    // pattern settles into once every moon runs the blueprint's length.
+    function runProjection(token, id, start, cycles) {
+        $.ajax({
+            url: PROJECTION,
+            method: 'POST',
+            data: { _token: CSRF, id: id, start_date: start, cycles: Math.max(2, cycles) },
+        }).done(res => {
+            if (token !== inFlight) { return; }
+            MoonValueView.renderApply($('#ba-value'), res);
+        }).fail(() => {
+            if (token !== inFlight) { return; }
+            $('#ba-value').html('<p class="small text-muted mb-0">Could not work out what these cycles are worth.</p>');
+        });
     }
 
     // The dialog is no use without the list, so it fetches it rather than
@@ -222,6 +243,7 @@ window.BlueprintApply = (function () {
             }
 
             previewed = { id: id, start: start, cycles: cycles, takeOver: takeOver };
+            runProjection(token, id, start, cycles);
             $('#ba-confirm')
                 .prop('disabled', res.summary.plan === 0 && removals.length === 0)
                 .find('.ba-confirm-text')

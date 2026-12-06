@@ -4,7 +4,7 @@
 @section('page_header', 'Moon Blueprints')
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     /* The grid is the blueprint: a row per week, a column per weekday. Cells
        set their own colours so a skin cannot wash the pattern out. */
@@ -222,6 +222,35 @@
                     </div>
                 </div>
             </div>
+
+            {{-- What the pattern on screen is worth --}}
+            <div class="card card-dark">
+                <div class="card-header d-flex justify-content-between align-items-center flex-wrap">
+                    <h3 class="card-title"><i class="fas fa-chart-bar"></i> Projection</h3>
+                    <div class="d-flex align-items-center flex-wrap">
+                        <label for="bp-proj-start" class="small text-muted mb-0 mr-1">Start week</label>
+                        <input type="date" class="form-control form-control-sm mr-2" id="bp-proj-start" style="width:auto;">
+                        <label for="bp-proj-cycles" class="small text-muted mb-0 mr-1">Cycles</label>
+                        <select class="form-control form-control-sm" id="bp-proj-cycles" style="width:auto;">
+                            @for($c = 2; $c <= 6; $c++)
+                                <option value="{{ $c }}">{{ $c }}</option>
+                            @endfor
+                        </select>
+                    </div>
+                </div>
+                <div class="card-body">
+                    <p class="small text-muted">
+                        What the pattern on screen would bring in, saved or not, and it follows every change you make.
+                        Each pull is valued from its moon scan for the time it gets to run, with the refinery's yield rig;
+                        a moon with no scan falls back to that refinery's last real chunk. Cycle 1 starts from when each
+                        moon last arrived. Nothing here is written to the planner.
+                    </p>
+                    <div class="small text-muted mb-2" id="bp-proj-working" style="display:none;">
+                        <i class="fas fa-circle-notch fa-spin"></i> Working it out...
+                    </div>
+                    <div class="mm-value-view" id="bp-projection"></div>
+                </div>
+            </div>
         </div>
     </div>
     @endif
@@ -260,6 +289,7 @@
     </div>
 </div>
 
+@include('mining-manager::moon.partials._value_view')
 @include('mining-manager::moon.partials._blueprint_apply', ['blueprints' => $blueprintList])
 
 </div>
@@ -273,6 +303,7 @@ const BP_ROUTES = {
     base: '{{ route('mining-manager.moon.blueprints') }}',
     planner: '{{ route('mining-manager.moon.planner') }}',
     prune: '{{ route('mining-manager.moon.blueprints.prune') }}',
+    projection: '{{ route('mining-manager.moon.blueprints.projection') }}',
 };
 const MAX_WEEKS = {{ $maxWeeks }};
 const REFINERIES = @json($refineries ?? []);
@@ -401,7 +432,67 @@ function renderGrid() {
     $('#btn-apply-blueprint').toggle(!!current.id && count > 0);
     $('#btn-delete-blueprint').toggle(!!current.id);
     $('#bp-editor-title').text(current.id ? current.name : 'New blueprint');
+
+    scheduleProjection();
 }
+
+// ---- Projection ----
+// Every edit redraws the grid, and the grid asks for a new projection. A run
+// of quick edits sends one request, and only the newest answer may draw.
+let projectionTimer = null;
+let projectionToken = 0;
+
+function comingMonday() {
+    const d = new Date();
+    d.setDate(d.getDate() + ((8 - d.getDay()) % 7 || 7));
+    return d.toISOString().slice(0, 10);
+}
+
+function scheduleProjection() {
+    clearTimeout(projectionTimer);
+    projectionTimer = setTimeout(runProjection, 400);
+}
+
+function runProjection() {
+    const $out = $('#bp-projection');
+    const token = ++projectionToken;
+
+    if (!current.slots.length) {
+        $('#bp-proj-working').hide();
+        MoonValueView.renderBlueprint($out, { pulls: [], skipped: [] });
+        return;
+    }
+
+    $('#bp-proj-working').show();
+    $.ajax({
+        url: BP_ROUTES.projection,
+        method: 'POST',
+        data: {
+            _token: CSRF,
+            weeks: current.weeks,
+            slots: current.slots.map(s => ({
+                week_number: s.week_number,
+                day_of_week: s.day_of_week,
+                time_of_day: s.time_of_day,
+                structure_id: s.structure_id,
+            })),
+            start_date: $('#bp-proj-start').val() || comingMonday(),
+            cycles: parseInt($('#bp-proj-cycles').val(), 10) || 2,
+        },
+    }).done(res => {
+        if (token !== projectionToken) { return; }
+        $('#bp-proj-working').hide();
+        MoonValueView.renderBlueprint($out, res);
+    }).fail(xhr => {
+        if (token !== projectionToken) { return; }
+        $('#bp-proj-working').hide();
+        const msg = (xhr.responseJSON && (xhr.responseJSON.error
+            || Object.values(xhr.responseJSON.errors || {})[0])) || 'Could not work out the projection.';
+        $out.html($('<p class="small text-warning mb-0">').text(msg));
+    });
+}
+
+$(document).on('change', '#bp-proj-start, #bp-proj-cycles', scheduleProjection);
 
 function loadBlueprint(bp) {
     current = {
@@ -672,6 +763,7 @@ $('#btn-apply-blueprint').on('click', function () {
 });
 
 $(document).ready(function () {
+    $('#bp-proj-start').val(comingMonday());
     renderList();
     renderGrid();
 });

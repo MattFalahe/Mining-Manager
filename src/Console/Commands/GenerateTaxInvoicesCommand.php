@@ -122,7 +122,7 @@ class GenerateTaxInvoicesCommand extends Command
                     // partly settled invoice those are different numbers, and
                     // quoting the original asks the member to pay twice for the
                     // part they already covered.
-                    $outstanding = round((float) $tax->amount_owed - (float) ($tax->amount_paid ?? 0), 2);
+                    $outstanding = $tax->getRemainingBalance();
 
                     if ($outstanding <= 0) {
                         continue;
@@ -167,7 +167,14 @@ class GenerateTaxInvoicesCommand extends Command
                     // invoice creation — if the webhook's down, we still have the
                     // invoice row and the miner can see it in My Taxes.
                     try {
-                        app(NotificationService::class)->sendTaxInvoice($invoice);
+                        $result = app(NotificationService::class)->sendTaxInvoice($invoice);
+
+                        // sent_at means a webhook took it. EVE mail can't send
+                        // yet, so it never counts.
+                        if (!empty($result[NotificationService::CHANNEL_DISCORD]['sent'])
+                            || !empty($result[NotificationService::CHANNEL_SLACK]['success'])) {
+                            $invoice->update(['sent_at' => Carbon::now()]);
+                        }
                     } catch (\Exception $e) {
                         $this->warn("  Failed to dispatch tax_invoice notification for character {$tax->character_id}: {$e->getMessage()}");
                         Log::warning("GenerateTaxInvoicesCommand: tax_invoice dispatch failed", [

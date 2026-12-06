@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::menu.moon_extractions'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     .moon-simulator-page .finder-section { margin-bottom: 12px; }
     .moon-simulator-page .finder-section-title {
@@ -800,9 +800,9 @@
                 </div>
             </div>
 
-            {{-- QUICK STATS --}}
+            {{-- QUICK STATS, two to a row: the results column is too narrow for four on a laptop --}}
             <div class="row" id="quickStatsRow" style="display: none;">
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-success">
                         <span class="info-box-icon"><i class="fas fa-gem"></i></span>
                         <div class="info-box-content">
@@ -811,7 +811,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-info">
                         <span class="info-box-icon"><i class="fas fa-cubes"></i></span>
                         <div class="info-box-content">
@@ -820,7 +820,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-purple">
                         <span class="info-box-icon"><i class="fas fa-layer-group"></i></span>
                         <div class="info-box-content">
@@ -829,7 +829,7 @@
                         </div>
                     </div>
                 </div>
-                <div class="col-md-3">
+                <div class="col-sm-6">
                     <div class="info-box bg-gradient-warning">
                         <span class="info-box-icon"><i class="fas fa-star"></i></span>
                         <div class="info-box-content">
@@ -1345,7 +1345,8 @@ function displayResults(data) {
 // work the figures out again without another request.
 let incomeData = null;
 // The moon the slider was last set for. Re-running the same moon, say with
-// other rigs, keeps the share chosen; a new moon starts from its history.
+// other rigs, keeps the share chosen; a new moon starts at the whole chunk,
+// with its history shown beside the slider rather than taken as given.
 let incomeShareMoon = null;
 
 /**
@@ -1364,15 +1365,16 @@ function renderIncome(data) {
     const minedShare = income.mined_share || { share: 1, source: 'none', chunks: 0 };
 
     if (incomeShareMoon !== data.moon_id) {
-        $('#incomeShare').val(Math.round((minedShare.share || 0) * 100));
+        $('#incomeShare').val(100);
         incomeShareMoon = data.moon_id;
     }
 
+    const historyShare = Math.round((minedShare.share || 0) * 100);
     $('#incomeTitle').text(MOON_LANG.income_title.replace(':days', income.days));
     $('#incomeIntro').text(income.tax_basis === 'refined' ? MOON_LANG.income_intro_refined : MOON_LANG.income_intro_ore);
     $('#incomeShareSource').text(
-        minedShare.source === 'moon' ? MOON_LANG.income_share_moon.replace(':count', minedShare.chunks)
-            : minedShare.source === 'corporation' ? MOON_LANG.income_share_corporation.replace(':count', minedShare.chunks)
+        minedShare.source === 'moon' ? MOON_LANG.income_share_moon.replace(':count', minedShare.chunks).replace(':share', historyShare)
+            : minedShare.source === 'corporation' ? MOON_LANG.income_share_corporation.replace(':count', minedShare.chunks).replace(':share', historyShare)
             : MOON_LANG.income_share_none
     );
     $('#incomeRefineryTitle').text(MOON_LANG.income_refinery.replace(':hull', income.refinery.hull === 35836 ? 'Tatara' : 'Athanor'));

@@ -4,7 +4,7 @@
 @section('page_header', trans_choice('mining-manager::ledger.mining_ledger', 2))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 @endpush
 
 @section('full')
@@ -21,6 +21,11 @@
             <li class="nav-item">
                 <a class="nav-link {{ Request::is('*/ledger/my-mining') ? 'active' : '' }}" href="{{ route('mining-manager.ledger.my-mining') }}">
                     <i class="fas fa-user"></i> {{ trans('mining-manager::menu.my_mining') }}
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="{{ route('mining-manager.ledger.my-performance') }}">
+                    <i class="fas fa-chart-line"></i> {{ trans('mining-manager::menu.my_performance') }}
                 </a>
             </li>
             <li class="nav-item">
@@ -190,7 +195,11 @@
                                     <p>
                                         {{ trans('mining-manager::ledger.tax_paid') }} (ISK)
                                         @if($billsShown > 0)
-                                            <br><small>{{ trans('mining-manager::ledger.of_billed', ['amount' => number_format($stats['total_tax_billed'] ?? 0, 0)]) }}</small>
+                                            @if(($stats['total_tax_waived'] ?? 0) > 0)
+                                                <br><small>{{ trans('mining-manager::ledger.of_billed_waived', ['amount' => number_format($stats['total_tax_billed'] ?? 0, 0), 'waived' => number_format($stats['total_tax_waived'], 0)]) }}</small>
+                                            @else
+                                                <br><small>{{ trans('mining-manager::ledger.of_billed', ['amount' => number_format($stats['total_tax_billed'] ?? 0, 0)]) }}</small>
+                                            @endif
                                         @endif
                                     </p>
                                 </div>

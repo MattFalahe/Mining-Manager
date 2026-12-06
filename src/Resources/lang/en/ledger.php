@@ -35,7 +35,6 @@ return [
     'ore_type' => 'Ore Type',
     'quantity' => 'Quantity',
     'price_per_unit' => 'Price/Unit',
-    'total_value' => 'Total Value',
     'tax_rate' => 'Tax Rate',
     'tax_amount' => 'Tax Amount',
     'actions' => 'Actions',
@@ -99,7 +98,6 @@ return [
     'chart_title_ores' => 'Top Ores by Value',
     'chart_title_characters' => 'Mining by Character',
     'isk' => 'ISK',
-    'units' => 'Units',
 
     // Pagination
     'showing' => 'Showing',
@@ -132,6 +130,7 @@ return [
     'last_30_days' => '30 days',
     'last_12_months' => '12 months',
     'of_billed' => 'of :amount billed',
+    'of_billed_waived' => 'of :amount billed, :waived of it waived',
     'bills_covering' => '{1} :count bill covering these days|[2,*] :count bills covering these days',
     'not_billed_yet' => 'Not billed yet',
     'bills_go_out' => 'The bill for these days goes out on :date',
@@ -263,6 +262,8 @@ return [
     'ore_any_moons' => 'Moon ore: all moons',
     'tax_on_slice' => 'On :slice',
     'other_moons_untaxed' => 'Moon ore from other moons is never taxed',
+    'tax_waived_on_bills' => '{1} :amount ISK waived on :count bill|[2,*] :amount ISK waived on :count bills',
+    'tax_waived_on_bills_help' => 'Let off on the bills for these days, whole or in part. The tax above is what the mining came to, and the bills ask that much less.',
     'period' => 'Period',
     'previous_period' => 'Previous period',
     'next_period' => 'Next period',
@@ -377,4 +378,14 @@ return [
     'tax_reason_after_bill_help' => 'Reported after this period was invoiced. The invoice had already gone out, so this mining is recorded but not taxed.',
     'tax_part_after_bill' => 'Part arrived after invoicing',
     'tax_part_after_bill_help' => 'Some of this was reported after this period was invoiced. Only the part on the invoice is taxed, so the tax is less than the rate gives on the whole value. The rest is listed under Not taxed.',
+
+    // My Performance
+    'my_performance_intro' => 'The charts from Analytics, for your own characters only.',
+    'my_corporations_all' => 'All my corporations',
+    'my_characters_all' => 'All my characters',
+    'character_activity' => 'Character Activity',
+    'note_character_activity' => 'Each of your characters, by ISK value mined in this range.',
+    'note_my_weekly_activity' => 'Average ISK value mined on each day of the week. By Character splits the totals between your characters.',
+    'by_character' => 'By Character',
+    'my_performance_empty' => 'Your characters mined nothing that matches these filters in this range.',
 ];

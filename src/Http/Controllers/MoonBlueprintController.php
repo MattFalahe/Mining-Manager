@@ -326,6 +326,71 @@ class MoonBlueprintController extends Controller
         ]);
     }
 
+    /**
+     * What a pattern would be worth over its first cycles: m³, value and
+     * resources per pull, per cycle, per week and per timezone. The pattern
+     * comes from the grid as it stands, saved or not, or from a saved
+     * blueprint when only its id is sent. Nothing is saved.
+     */
+    public function projection(Request $request)
+    {
+        $corporationId = $this->corporationId();
+        if (!$corporationId) {
+            return response()->json(['error' => 'No Moon Owner Corporation configured.'], 422);
+        }
+
+        $validated = $request->validate([
+            'id' => 'nullable|integer',
+            'weeks' => 'nullable|integer|min:1|max:' . self::MAX_WEEKS,
+            'slots' => 'nullable|array',
+            'slots.*.week_number' => 'required|integer|min:1',
+            'slots.*.day_of_week' => 'required|integer|min:1|max:7',
+            'slots.*.time_of_day' => ['required', 'regex:/^\d{1,2}:\d{2}$/'],
+            'slots.*.structure_id' => 'required|integer',
+            'start_date' => 'required|date',
+            'cycles' => 'required|integer|min:1',
+        ]);
+
+        if (!empty($validated['id']) && !$request->has('slots')) {
+            $blueprint = MoonRotation::forCorporation($corporationId)->with('slots')->find((int) $validated['id']);
+            if (!$blueprint) {
+                return response()->json(['error' => 'That blueprint does not exist.'], 404);
+            }
+            $weeks = (int) $blueprint->weeks;
+            $slots = $blueprint->slots->map(fn (MoonRotationSlot $slot) => [
+                'structure_id' => (int) $slot->structure_id,
+                'week_number' => (int) $slot->week_number,
+                'day_of_week' => (int) $slot->day_of_week,
+                'time_of_day' => substr((string) $slot->time_of_day, 0, 5),
+            ])->all();
+        } else {
+            $weeks = (int) ($validated['weeks'] ?? 1);
+            $slots = array_values(array_filter(
+                $validated['slots'] ?? [],
+                fn ($slot) => (int) $slot['week_number'] <= $weeks
+            ));
+        }
+
+        // The same year-ahead cap applying has.
+        $cycles = min((int) $validated['cycles'], max(1, (int) floor(MoonRotationService::MAX_WEEKS_AHEAD / max(1, $weeks))));
+
+        try {
+            $projection = app(\MiningManager\Services\Moon\ValueProjection::class)->forBlueprint(
+                $corporationId,
+                $weeks,
+                $slots,
+                Carbon::parse($validated['start_date'])->startOfDay(),
+                $cycles
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::error('Mining Manager: blueprint projection failed: ' . $e->getMessage());
+
+            return response()->json(['error' => 'Could not work out the projection. The log has the reason.'], 500);
+        }
+
+        return response()->json(['success' => true, 'cycle_count' => $cycles, 'blueprint_weeks' => $weeks] + $projection);
+    }
+
     public function apply(Request $request, $id)
     {
         [$blueprint, $error] = $this->resolveForApply($request, $id);

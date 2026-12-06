@@ -1063,10 +1063,23 @@ class SettingsManagerService
      */
     public function getPricingSettings(): array
     {
+        $provider = $this->getSetting('price_provider', config('mining-manager.general.price_provider', 'seat'));
+        $localPriceType = $this->getSetting('pricing.price_type', 'sell');
+        $mcPreference = $this->resolveMcPreference();
+
         return [
             // Price provider (checks settings first, falls back to ENV)
-            'price_provider' => $this->getSetting('price_provider', config('mining-manager.general.price_provider', 'seat')),
-            'price_type' => $this->getSetting('pricing.price_type', 'sell'),
+            'price_provider' => $provider,
+
+            // With Manager Core as the provider, Buy, Sell or Average is set
+            // on Manager Core's Pricing Preferences page and the field here is
+            // hidden, so the hidden value must not decide it.
+            'price_type' => ($provider === 'manager-core' ? $mcPreference['price_type'] : null) ?? $localPriceType,
+
+            // What the settings form shows and what Mining Manager hands
+            // Manager Core as its default.
+            'local_price_type' => $localPriceType,
+
             'cache_duration' => $this->getSetting('pricing.cache_duration', 240),
             'fallback_to_jita' => $this->getSetting('pricing.fallback_to_jita', true),
 
@@ -1100,13 +1113,7 @@ class SettingsManagerService
             // installs that hadn't run the migration yet, the row is
             // unused — this method is the only reader and it now consults
             // MC's pref first.
-            //
-            // manager_core_variant: hardcoded to 'min' because that's the
-            // only variant that produces meaningful tax + payout values
-            // (lowest sell = real buy price). Operator-selectable variant
-            // was removed from MM's UI in commit 583ea48.
-            'manager_core_market' => $this->resolveMcMarket(),
-            'manager_core_variant' => 'min',
+            'manager_core_market' => $mcPreference['market'],
 
             // Refining settings
             'refining_efficiency' => $this->getSetting('pricing.refining_efficiency', 87.5),
@@ -1114,52 +1121,76 @@ class SettingsManagerService
     }
 
     /**
-     * Resolve the market MM should read prices at, when the price provider
-     * is set to Manager Core.
+     * Mining Manager's preference in Manager Core: the market prices are read
+     * at and, when set to one Mining Manager knows, the price type.
      *
-     * Single point of bridge integration so every consumer of
-     * getPricingSettings()['manager_core_market'] transparently sees the
-     * operator-configured market without each one calling the bridge
-     * independently.
+     * Remembered for a minute, since getPricingSettings() can be invoked many
+     * times during a single page render (Dashboard / Diagnostic / Moon views
+     * all touch it). Only a minute, because a queue worker lives for hours
+     * and would otherwise price at the market it started with long after the
+     * operator changed it in Manager Core.
      *
-     * Cached for the request (one bridge call max per HTTP request) since
-     * getPricingSettings() can be invoked many times during a single page
-     * render (Dashboard / Diagnostic / Moon views all touch it). The
-     * pricing.preference_changed EventBus subscription flushes downstream
-     * caches when the operator saves a change in MC; this in-request
-     * memo is just to avoid hammering the bridge.
-     *
-     * @return string Market key (e.g. 'jita', 'c-j6mt'). Falls back to
-     *                'jita' if MC's bridge call fails for any reason
-     *                (older MC version without the capability, bridge
-     *                boot failure, no preference row registered yet).
+     * @return array{market: string, price_type: ?string} market falls back to
+     *         'jita' and price_type to null when Manager Core has no answer
+     *         (not installed, a version without the capability, or no
+     *         preference registered yet).
      */
-    protected function resolveMcMarket(): string
+    protected function resolveMcPreference(): array
     {
-        // Static cache for the request — avoids N bridge calls per page
-        static $cached = null;
-        if ($cached !== null) {
-            return $cached;
+        if (self::$mcPreference !== null && time() - self::$mcPreferenceReadAt < 60) {
+            return self::$mcPreference;
         }
 
-        $market = 'jita';
+        $preference = ['market' => 'jita', 'price_type' => null];
 
         try {
             if (class_exists('ManagerCore\\Services\\PluginBridge')) {
                 $bridge = app(\ManagerCore\Services\PluginBridge::class);
                 $pref = $bridge->call('ManagerCore', 'pricing.getPreferenceForPlugin', 'mining-manager');
-                if (is_array($pref) && !empty($pref['market'])) {
-                    $market = (string) $pref['market'];
+                if (is_array($pref)) {
+                    if (!empty($pref['market'])) {
+                        $preference['market'] = (string) $pref['market'];
+                    }
+                    $preference['price_type'] = self::priceTypeFromManagerCore($pref['price_type'] ?? null);
                 }
             }
         } catch (\Throwable $e) {
-            // Bridge call failed — keep the 'jita' literal. No log spam;
-            // this is expected on older MC versions without the capability.
+            // Bridge call failed, keep the defaults. No log spam; this is
+            // expected on older MC versions without the capability.
         }
 
-        $cached = $market;
-        return $cached;
+        self::$mcPreference = $preference;
+        self::$mcPreferenceReadAt = time();
+
+        return $preference;
     }
+
+    /**
+     * Manager Core calls the midpoint 'avg' (older versions stored whatever a
+     * plugin registered, so 'average' and 'split' turn up too). Anything else
+     * gives null, and the local setting is used.
+     */
+    public static function priceTypeFromManagerCore($priceType): ?string
+    {
+        return match (strtolower(trim((string) $priceType))) {
+            'sell' => 'sell',
+            'buy' => 'buy',
+            'avg', 'average', 'split' => 'average',
+            default => null,
+        };
+    }
+
+    /**
+     * Ask Manager Core for the preference again on the next read, for a
+     * caller that has just been told it changed.
+     */
+    public function forgetMcPreference(): void
+    {
+        self::$mcPreference = null;
+    }
+
+    private static ?array $mcPreference = null;
+    private static int $mcPreferenceReadAt = 0;
 
     /**
      * Update pricing settings
@@ -1248,7 +1279,7 @@ class SettingsManagerService
         // Metenox (v2.0.1) — bay-full warning, standalone (no cross-plugin deps)
         'metenox_cargo_full',
         // Plugin health
-        'price_provider', 'moon_scan_missing',
+        'price_provider', 'moon_scan_missing', 'plugin_health',
         // Theft
         'theft_detected', 'critical_theft', 'active_theft', 'incident_resolved',
         // Reports
@@ -1273,7 +1304,7 @@ class SettingsManagerService
         'moon_not_rescheduled', 'schedule_needs_filling',
         'tax_outstanding_digest',
         // Plugin health
-        'price_provider', 'moon_scan_missing',
+        'price_provider', 'moon_scan_missing', 'plugin_health',
         // Theft
         'theft_detected', 'critical_theft', 'active_theft', 'incident_resolved',
         // Reports
@@ -1476,6 +1507,8 @@ class SettingsManagerService
 
             // Moon mining
             'enable_moon_tracking' => (bool) $this->getSetting('features.enable_moon_tracking', true),
+            'enable_moon_timezones' => (bool) $this->getSetting(\MiningManager\Services\Moon\TimezoneWindows::ENABLED_KEY, true),
+            'moon_timezones' => $this->getSetting(\MiningManager\Services\Moon\TimezoneWindows::WINDOWS_KEY, \MiningManager\Services\Moon\TimezoneWindows::DEFAULTS),
 
             // Theft detection. Global, as the scan runs once for the moon owner.
             'allow_guest_mining' => (bool) $this->getSettingForCorporation('features.allow_guest_mining', null, true),
@@ -1511,7 +1544,7 @@ class SettingsManagerService
 
         try {
             foreach ($features as $key => $value) {
-                $type = is_bool($value) ? 'boolean' : (is_int($value) ? 'integer' : 'string');
+                $type = is_bool($value) ? 'boolean' : (is_int($value) ? 'integer' : (is_array($value) ? 'json' : 'string'));
 
                 // Upfront payments is global, for the same reason the keyword
                 // is. The wallet matcher runs as one corporation, the moon

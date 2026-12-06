@@ -6,7 +6,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Cache;
 use MiningManager\Models\MoonExtraction;
 use MiningManager\Models\MoonExtractionHistory;
-use MiningManager\Models\MiningLedger;
+use MiningManager\Services\Moon\ChunkMining;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -185,7 +185,8 @@ class ArchiveOldExtractionsCommand extends Command
     }
 
     /**
-     * Calculate actual mined value from mining_ledger data.
+     * What the chunk's refinery mined in the chunk's window, and the share of
+     * the chunk that is.
      *
      * @param MoonExtraction $extraction
      * @return array
@@ -193,65 +194,7 @@ class ArchiveOldExtractionsCommand extends Command
     private function calculateActualMinedValue(MoonExtraction $extraction): array
     {
         try {
-            // Cancelled extractions never had a chunk to mine. Any ledger
-            // activity in the window belongs to a different extraction.
-            if ($extraction->status === 'cancelled') {
-                return [
-                    'total_value' => 0,
-                    'total_miners' => 0,
-                    'completion_percentage' => 0,
-                ];
-            }
-
-            // Query by observer_id (the structure's moon drill) for precise
-            // attribution. Window: to the end of the chunk's life, and never
-            // shorter than the 72 hours from arrival it has always had, so a
-            // rigged chunk gets its longer belt and nothing else changes.
-            // Previously the window was chunk_arrival → natural_decay (only 3h
-            // pre-fracture), which missed all actual mining since chunks are
-            // mined AFTER fracture.
-            $windowEnd = $extraction->chunk_arrival_time->copy()->addHours(72);
-            $expiry = $extraction->getExpiryTime();
-            if ($expiry && $expiry->gt($windowEnd)) {
-                $windowEnd = $expiry;
-            }
-
-            $miningData = MiningLedger::where('observer_id', $extraction->structure_id)
-                ->where('date', '>=', $extraction->chunk_arrival_time->toDateString())
-                ->where('date', '<=', $windowEnd->toDateString())
-                ->get();
-
-            if ($miningData->isEmpty()) {
-                return [
-                    'total_value' => 0,
-                    'total_miners' => 0,
-                    'completion_percentage' => 0,
-                ];
-            }
-
-            $totalValue = $miningData->sum('total_value');
-            $totalMiners = $miningData->pluck('character_id')->unique()->count();
-
-            // Completion % compares actual mined against the value AT ARRIVAL
-            // (locked in when chunk became ready) rather than current running
-            // value. Preserves historical accuracy — the chunk had a specific
-            // ISK value at arrival, and we measure what fraction was actually
-            // captured before despawn. Falls back to estimated_value if the
-            // arrival snapshot isn't available.
-            $completionPercentage = 0;
-            $baseline = $extraction->estimated_value_pre_arrival
-                ?: $extraction->estimated_value
-                ?: 0;
-            if ($baseline > 0) {
-                $completionPercentage = min(100, ($totalValue / $baseline) * 100);
-            }
-
-            return [
-                'total_value' => $totalValue,
-                'total_miners' => $totalMiners,
-                'completion_percentage' => round($completionPercentage, 2),
-            ];
-
+            return ChunkMining::mined($extraction);
         } catch (\Exception $e) {
             Log::warning("Mining Manager: Could not calculate actual mined value for extraction {$extraction->id}: " . $e->getMessage());
             return [

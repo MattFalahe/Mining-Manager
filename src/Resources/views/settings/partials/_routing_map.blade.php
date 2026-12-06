@@ -23,7 +23,7 @@
       $roleProviderAvailable    — bool (consumed by _role_pill partial)
 
     Locally computed inside this partial:
-      $mmRouteCategories        — definitions of every category + type
+      $mmRouteCategories        — every category + type, from NotificationService::routeCategories()
       $mmRoleLookup             — DiscordRoleResolver::roleLookupMap result
       $mmManagerCoreAvailable   — flags cross-plugin types that won't fire
       $mmStructureManagerAvail  — flags cross-plugin types that won't fire
@@ -168,80 +168,9 @@
     // Snowflake lookup → role name + colour for the resolved pill display.
     $mmRoleLookup = \MiningManager\Services\DiscordRoleResolver::roleLookupMap();
 
-    // Category + type definitions — kept in lockstep with the same shape used
-    // in notifications.blade.php so the operator sees the same labels here.
-    // (No corresponding settings columns means no entry in this map.)
-    $mmRouteCategories = [
-        'tax' => [
-            'label' => 'Tax notifications',
-            'icon'  => 'fas fa-coins',
-            'types' => [
-                'tax_generated'    => ['label' => 'Mining Taxes Summary',     'col' => 'notify_tax_generated'],
-                'tax_announcement' => ['label' => 'New Invoices Announcement','col' => 'notify_tax_announcement'],
-                'tax_reminder'     => ['label' => 'Tax Payment Reminder',     'col' => 'notify_tax_reminder'],
-                'tax_invoice'      => ['label' => 'Tax Invoice Created',      'col' => 'notify_tax_invoice', 'role_blocked' => true],
-                'tax_overdue'      => ['label' => 'Tax Payment Overdue',      'col' => 'notify_tax_overdue'],
-            ],
-        ],
-        'event' => [
-            'label' => 'Event notifications',
-            'icon'  => 'fas fa-calendar',
-            'types' => [
-                'event_created'   => ['label' => 'Mining Event Created',   'col' => 'notify_event_created'],
-                'event_started'   => ['label' => 'Mining Event Started',   'col' => 'notify_event_started'],
-                'event_completed' => ['label' => 'Mining Event Completed', 'col' => 'notify_event_completed'],
-                'event_review'    => ['label' => 'Event Review',           'col' => 'notify_event_review'],
-            ],
-        ],
-        'moon' => [
-            'label' => 'Moon notifications',
-            'icon'  => 'fas fa-moon',
-            'types' => [
-                // moon_ready settings key maps to notify_moon_arrival column
-                // (legacy naming preserved per the dispatcher's match() in
-                // WebhookDispatchTrait::getDiscordRoleMention).
-                'moon_ready'          => ['label' => 'Moon Chunk Ready',                'col' => 'notify_moon_arrival'],
-                'jackpot_detected'    => ['label' => 'Jackpot Detected',                'col' => 'notify_jackpot_detected'],
-                'moon_chunk_unstable' => ['label' => 'Moon Chunk Unstable',             'col' => 'notify_moon_chunk_unstable'],
-                'extraction_started'  => ['label' => 'Extraction Started',              'col' => 'notify_extraction_started'],
-                'next_extraction_planned' => ['label' => 'Next Extraction Planned',     'col' => 'notify_next_extraction_planned'],
-                'schedule_mismatch'   => ['label' => 'Moon Scheduled Off-Plan',        'col' => 'notify_schedule_mismatch'],
-                'refinery_gone' => ['label' => 'Refinery Gone (planned pulls removed)', 'col' => 'notify_refinery_gone'],
-                'extraction_cancelled' => ['label' => 'Moon Extraction Cancelled', 'col' => 'notify_extraction_cancelled'],
-                'moon_not_rescheduled' => ['label' => 'Moon Not Rescheduled (reminder)', 'col' => 'notify_moon_not_rescheduled'],
-                'schedule_needs_filling' => ['label' => 'Moons Need Planning (one list)', 'col' => 'notify_schedule_needs_filling'],
-                'tax_outstanding_digest' => ['label' => 'Outstanding Mining Tax (digest)', 'col' => 'notify_tax_outstanding_digest'],
-                'extraction_at_risk'  => ['label' => 'Extraction at Risk (MC+SM)',      'col' => 'notify_extraction_at_risk',  'requires_mc' => true, 'requires_sm' => true],
-                'extraction_lost'     => ['label' => 'Extraction Lost (MC+SM)',         'col' => 'notify_extraction_lost',     'requires_mc' => true, 'requires_sm' => true],
-                'metenox_cargo_full'  => ['label' => 'Metenox Cargo Bay Full',          'col' => 'notify_metenox_cargo_full'],
-            ],
-        ],
-        'health' => [
-            'label' => 'Plugin health',
-            'icon'  => 'fas fa-heartbeat',
-            'types' => [
-                'price_provider'    => ['label' => 'Price Provider Trouble', 'col' => 'notify_price_provider'],
-                'moon_scan_missing' => ['label' => 'Moon Scan Missing',      'col' => 'notify_moon_scan_missing'],
-            ],
-        ],
-        'theft' => [
-            'label' => 'Theft detection',
-            'icon'  => 'fas fa-user-secret',
-            'types' => [
-                'theft_detected'    => ['label' => 'Theft Detected',           'col' => 'notify_theft_detected'],
-                'critical_theft'    => ['label' => 'Critical Theft',           'col' => 'notify_critical_theft'],
-                'active_theft'      => ['label' => 'Active Theft in Progress', 'col' => 'notify_active_theft'],
-                'incident_resolved' => ['label' => 'Incident Resolved',        'col' => 'notify_incident_resolved'],
-            ],
-        ],
-        'report' => [
-            'label' => 'Reports',
-            'icon'  => 'fas fa-chart-bar',
-            'types' => [
-                'report_generated' => ['label' => 'Report Generated', 'col' => 'notify_report_generated'],
-            ],
-        ],
-    ];
+    // Category + type definitions, shared with the Plugin Health report so
+    // the two agree on what exists.
+    $mmRouteCategories = \MiningManager\Services\Notification\NotificationService::routeCategories();
 
     // Quick handles into the data the settings panel already passes through.
     $mmEnabledTypes = $notificationSettings['enabled_types'] ?? [];

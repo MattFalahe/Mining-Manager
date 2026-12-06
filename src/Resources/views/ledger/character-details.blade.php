@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::ledger.mining_ledger') . ' - ' . ($characterInfo['name'] ?? 'Character'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
     .sortable {
         cursor: pointer;
@@ -43,6 +43,11 @@
             <li class="nav-item">
                 <a class="nav-link" href="{{ route('mining-manager.ledger.my-mining') }}">
                     <i class="fas fa-user"></i> {{ trans('mining-manager::menu.my_mining') }}
+                </a>
+            </li>
+            <li class="nav-item">
+                <a class="nav-link" href="{{ route('mining-manager.ledger.my-performance') }}">
+                    <i class="fas fa-chart-line"></i> {{ trans('mining-manager::menu.my_performance') }}
                 </a>
             </li>
             <li class="nav-item">

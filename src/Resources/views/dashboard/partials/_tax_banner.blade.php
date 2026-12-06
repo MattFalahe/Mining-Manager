@@ -27,6 +27,11 @@
                 {{ trans('mining-manager::taxes.banner_part_paid', ['paid' => number_format($taxBanner['paid'], 2), 'owed' => number_format($taxBanner['billed'], 2)]) }}
             </small>
         @endif
+        @if(($taxBanner['waived'] ?? 0) > 0)
+            <small class="d-block">
+                {{ trans('mining-manager::taxes.banner_part_waived', ['waived' => number_format($taxBanner['waived'], 2), 'owed' => number_format($taxBanner['billed'], 2)]) }}
+            </small>
+        @endif
     </div>
     <a href="{{ route('mining-manager.taxes.my-taxes') }}" class="btn btn-sm btn-mm-primary mt-2 mt-md-0">
         {{ trans('mining-manager::taxes.banner_pay_now') }}

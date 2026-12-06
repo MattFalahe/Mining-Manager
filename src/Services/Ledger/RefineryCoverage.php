@@ -93,7 +93,10 @@ final class RefineryCoverage
     {
         // Before tax profiles the daily summaries leave other corporations'
         // refineries out, so what came off them has to stay in the personal row
-        // or it would count nowhere at all.
+        // or it would count nowhere at all. From then on a day's summary has
+        // it: in the tax figures when the profile taxes it, beside them when it
+        // doesn't. Beside them only from the day left-out mining started being
+        // kept, so a day before that under such a profile shows it nowhere.
         $counted = array_filter(
             $reports,
             fn (array $report) => $taxedByProfiles || $report['corporation_id'] === $moonOwnerCorpId

@@ -4,7 +4,7 @@
 @section('page_header', 'Theft Incident Details')
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 @endpush
 
 @section('full')
@@ -224,6 +224,12 @@
                             <td><strong>Amount Paid:</strong></td>
                             <td>{{ number_format($incident->miningTax->amount_paid, 2) }} ISK</td>
                         </tr>
+                        @if($incident->miningTax->isPartWaived())
+                        <tr>
+                            <td><strong>Waived:</strong></td>
+                            <td>{{ trans('mining-manager::taxes.part_waived_line', ['share' => $incident->miningTax->getPartWaivedShare(), 'amount' => number_format($incident->miningTax->getPartWaived(), 2)]) }}</td>
+                        </tr>
+                        @endif
                         <tr>
                             <td><strong>Remaining Balance:</strong></td>
                             <td class="text-danger">{{ number_format($incident->miningTax->getRemainingBalance(), 2) }} ISK</td>
@@ -331,3 +337,18 @@
 
 </div>
 @endsection
+
+@push('javascript')
+<script>
+$(document).ready(function() {
+    // AdminLTE's content wrapper traps a modal under its own backdrop, so each
+    // one moves to <body> as it opens, taking the plugin's classes with it for
+    // its styles.
+    $(document).on('show.bs.modal', '#investigateModal, #resolveModal', function () {
+        if (!$(this).parent().is('body')) {
+            $(this).addClass('mining-manager-wrapper mining-dashboard').appendTo('body');
+        }
+    });
+});
+</script>
+@endpush

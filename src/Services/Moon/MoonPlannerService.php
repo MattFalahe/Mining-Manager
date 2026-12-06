@@ -29,6 +29,7 @@ use Carbon\Carbon;
  *     request, greedily spread them so none violate the gap.
  *   - reconcile(): pair planned slots with real ESI extractions once they
  *     appear, recording variance.
+ *   - markMissed(): planned slots nobody started in game in time.
  *
  * Which structures count as refineries, and everything else about them, is
  * RefineryService's job; the planner only asks it.
@@ -65,6 +66,14 @@ class MoonPlannerService
      */
     public const MAX_EXTRACTION_DAYS = 56;
     public const MIN_EXTRACTION_DAYS = 6;
+
+    /**
+     * How long after its latest start a planned pull with nothing seen in game
+     * is called missed. An extraction set just before the deadline can take a
+     * few hours to reach SeAT: ESI caches it for half an hour and SeAT
+     * refreshes each corporation in turn.
+     */
+    public const MISSED_AFTER_HOURS = 4;
 
     protected SettingsManagerService $settings;
     protected RefineryService $refineries;
@@ -695,17 +704,21 @@ class MoonPlannerService
     /**
      * Real chunk-arrival timestamps for a structure — live extractions +
      * archived history. These represent pulls that actually happened / are
-     * scheduled in-game.
+     * scheduled in-game. A cancelled pull never ran, live or archived; only
+     * the past-plan check in reconcile() asks for archived ones too.
      *
      * @return \Illuminate\Support\Collection<int,Carbon>
      */
-    protected function existingActualTimes(int $structureId): Collection
+    protected function existingActualTimes(int $structureId, bool $withArchivedCancelled = false): Collection
     {
         $live = MoonExtraction::where('structure_id', $structureId)
             ->whereNotIn('status', ['cancelled'])
             ->pluck('chunk_arrival_time');
 
         $history = MoonExtractionHistory::where('structure_id', $structureId)
+            ->when(!$withArchivedCancelled, fn ($query) => $query->where(
+                fn ($query) => $query->whereNull('final_status')->orWhere('final_status', '!=', 'cancelled')
+            ))
             ->pluck('chunk_arrival_time');
 
         return $live->merge($history)
@@ -770,20 +783,43 @@ class MoonPlannerService
      * plan. If found, mark the plan confirmed, link it, and record signed
      * variance (planned − actual, in hours). Older planned rows for the same
      * structure that are now in the past with no match get superseded so they
-     * stop cluttering the planner + conflict checks.
+     * stop cluttering the planner + conflict checks. First, a confirmed pull
+     * still ahead whose extraction was cancelled in game goes back to planned.
      *
      * Safe to run repeatedly (cron). Returns a count summary.
      *
-     * @return array{confirmed:int,superseded:int}
+     * @return array{confirmed:int,superseded:int,reopened:int}
      */
     public function reconcile(int $corporationId): array
     {
-        $summary = ['confirmed' => 0, 'superseded' => 0];
+        $summary = ['confirmed' => 0, 'superseded' => 0, 'reopened' => 0];
         $gap = $this->getMinGapHours();
         $now = Carbon::now();
 
+        // A pull cancelled in game leaves its plan confirmed against a chunk
+        // that will never come, so Realign and Ignore refused it and it still
+        // counted as the refinery's next pull. Planned again, it matches the
+        // pull started in its place or shows as off-plan for them to settle.
+        // Only pulls still ahead: a past plan keeps what it was.
+        $summary['reopened'] = MoonExtractionPlan::forCorporation($corporationId)
+            ->where('status', MoonExtractionPlan::STATUS_CONFIRMED)
+            ->where('planned_arrival_time', '>', $now)
+            ->whereNotExists(function ($query) {
+                $query->selectRaw('1')
+                    ->from('moon_extractions')
+                    ->whereColumn('moon_extractions.id', 'moon_extraction_plans.linked_extraction_id')
+                    ->where('moon_extractions.status', '!=', 'cancelled');
+            })
+            ->update([
+                'status' => MoonExtractionPlan::STATUS_PLANNED,
+                'linked_extraction_id' => null,
+                'variance_hours' => null,
+            ]);
+
+        // A missed pull is matched too: one set in game just in time can reach
+        // SeAT later than markMissed() waits for, and then it was not missed.
         $plans = MoonExtractionPlan::forCorporation($corporationId)
-            ->where('status', MoonExtractionPlan::STATUS_PLANNED)
+            ->whereIn('status', [MoonExtractionPlan::STATUS_PLANNED, MoonExtractionPlan::STATUS_MISSED])
             ->orderBy('planned_arrival_time')
             ->get();
 
@@ -819,13 +855,28 @@ class MoonPlannerService
                 continue;
             }
 
+            // Somebody set a missed pull late, for about the same time. That
+            // is a pull gone ahead off-plan, so it goes back to planned and the
+            // schedule mismatch alert and its Realign / Ignore take it from
+            // here.
+            if ($plan->status === MoonExtractionPlan::STATUS_MISSED && $this->offPlanArrival($plan) !== null) {
+                MoonExtractionPlan::where('id', $plan->id)
+                    ->where('status', MoonExtractionPlan::STATUS_MISSED)
+                    ->update(['status' => MoonExtractionPlan::STATUS_PLANNED]);
+                continue;
+            }
+
             // Only supersede a plan that's well in the past AND has no real
             // pull anywhere near its cycle — i.e. genuinely abandoned. A past
             // plan WITH a nearby (but off-tolerance) actual is a scheduling
             // mismatch we deliberately keep active so the planner can flag it.
-            if ($plan->planned_arrival_time->lt($now->copy()->subHours($cycleWindow))) {
+            // A missed pull stays missed: that is the record of what happened.
+            // An archived cancelled pull still counts here, as it always has,
+            // so no past plan changes state over it.
+            if ($plan->status === MoonExtractionPlan::STATUS_PLANNED
+                && $plan->planned_arrival_time->lt($now->copy()->subHours($cycleWindow))) {
                 $nearbyActual = $this->coveredWithin(
-                    $this->existingActualTimes($plan->structure_id),
+                    $this->existingActualTimes($plan->structure_id, true),
                     $plan->planned_arrival_time,
                     $cycleWindow * 60
                 );
@@ -837,6 +888,89 @@ class MoonPlannerService
         }
 
         return $summary;
+    }
+
+    /**
+     * Mark the planned pulls nobody started in game in time as missed.
+     *
+     * A pull is missed once its latest start (the shortest extraction before
+     * its arrival) is MISSED_AFTER_HOURS gone with no extraction seen on its
+     * refinery anywhere in its cycle. One with a real pull near it is either
+     * that pull, which reconcile() confirms, or a pull set on another timer,
+     * which the schedule mismatch alert is for.
+     *
+     * Only a pull whose arrival is still ahead is marked. Run every two hours,
+     * that catches each one days before it was due; a pull already past its
+     * arrival when this first runs is left as it was.
+     *
+     * Each one is written to the planner history with nobody named. Returns
+     * how many were marked.
+     */
+    public function markMissed(int $corporationId, ?Carbon $now = null): int
+    {
+        $now = $now ?? Carbon::now();
+        $cycleWindow = self::CYCLE_MATCH_WINDOW_HOURS * 60;
+
+        $plans = MoonExtractionPlan::forCorporation($corporationId)
+            ->where('status', MoonExtractionPlan::STATUS_PLANNED)
+            ->where('planned_arrival_time', '>', $now)
+            ->where('planned_arrival_time', '<=', $now->copy()->addDays(self::MIN_EXTRACTION_DAYS)->subHours(self::MISSED_AFTER_HOURS))
+            ->orderBy('planned_arrival_time')
+            ->get();
+
+        $marked = 0;
+
+        foreach ($plans as $plan) {
+            if ($this->coveredWithin($this->existingActualTimes((int) $plan->structure_id), $plan->planned_arrival_time, $cycleWindow)) {
+                continue;
+            }
+
+            // Guarded on the status, so a page load and the scheduled run at
+            // the same moment record it once.
+            $changed = MoonExtractionPlan::where('id', $plan->id)
+                ->where('status', MoonExtractionPlan::STATUS_PLANNED)
+                ->update(['status' => MoonExtractionPlan::STATUS_MISSED]);
+
+            if ($changed === 0) {
+                continue;
+            }
+
+            [, $latestStart] = self::startWindow($plan->planned_arrival_time);
+            $names = $this->refineries->names((int) $plan->structure_id);
+
+            \MiningManager\Models\MoonExtractionPlanAudit::record([
+                'corporation_id' => $corporationId,
+                'plan_id' => $plan->id,
+                'structure_id' => $plan->structure_id,
+                'moon_id' => $plan->moon_id,
+                'action' => \MiningManager\Models\MoonExtractionPlanAudit::ACTION_MISSED,
+                'old_arrival' => $plan->planned_arrival_time,
+                'detail' => ($names['moon_name'] ?? 'Unknown Moon') . ' (' . $names['structure_name'] . '), not started in game by '
+                    . $latestStart->format('Y-m-d H:i') . ' EVE',
+            ]);
+
+            $marked++;
+        }
+
+        if ($marked > 0) {
+            Log::info("Mining Manager: marked {$marked} planned pull(s) missed", ['corporation_id' => $corporationId]);
+        }
+
+        return $marked;
+    }
+
+    /**
+     * The next pull on a refinery that can still happen: running in game, or
+     * far enough ahead to start one in time. What every reminder and the
+     * arrival message call its next pull, so none of them points at a time
+     * nobody can make any more.
+     */
+    public function nextPlan(int $structureId, ?Carbon $now = null): ?MoonExtractionPlan
+    {
+        return MoonExtractionPlan::where('structure_id', $structureId)
+            ->stillPossible($now ?? Carbon::now())
+            ->orderBy('planned_arrival_time')
+            ->first();
     }
 
     /**
@@ -877,7 +1011,9 @@ class MoonPlannerService
      * This is the "wrong scheduled moon" alert: someone fired the drill on a
      * different timer than the plan called for (or the plan went stale).
      * Latched on the plan's `mismatch_notified_at` so a standing mismatch
-     * pings once — clearing that column re-arms it.
+     * pings once — clearing that column re-arms it. Not latched while every
+     * channel refuses it or the webhooks bound to it are switched off, so a
+     * later run sends it.
      *
      * Safe to run repeatedly (called from the extraction-update cron, after
      * ESI data refreshes). Returns the number of notifications fired.
@@ -885,6 +1021,7 @@ class MoonPlannerService
     public function detectAndNotifyMismatches(int $corporationId): int
     {
         $fired = 0;
+        $delivery = app(\MiningManager\Services\Notification\AlertDelivery::class);
 
         $plans = MoonExtractionPlan::forCorporation($corporationId)
             ->active()
@@ -905,9 +1042,16 @@ class MoonPlannerService
 
             $nearestOffset = abs($plan->planned_arrival_time->diffInMinutes($nearest));
 
+            $type = \MiningManager\Services\Notification\NotificationService::TYPE_SCHEDULE_MISMATCH;
+            $key = \MiningManager\Services\Notification\AlertDelivery::key($type, $plan->id);
+            if ($wait = $delivery->wait($type, $key)) {
+                Log::info("Mining Manager: schedule_mismatch for plan {$plan->id} waits ({$wait})");
+                continue;
+            }
+
             try {
                 $baseUrl = rtrim(config('app.url', ''), '/');
-                app(\MiningManager\Services\Notification\NotificationService::class)->sendScheduleMismatch([
+                $result = app(\MiningManager\Services\Notification\NotificationService::class)->sendScheduleMismatch([
                     'moon_name' => $plan->moon_name ?? "Moon {$plan->moon_id}",
                     'structure_name' => $plan->structure_name ?? "Structure {$plan->structure_id}",
                     'planned_arrival_time' => $plan->planned_arrival_time->format('Y-m-d H:i') . ' EVE',
@@ -915,6 +1059,14 @@ class MoonPlannerService
                     'offset_hours' => round($nearestOffset / 60, 1),
                     'planner_url' => $baseUrl . '/mining-manager/moon/planner',
                 ]);
+
+                $outcome = $delivery->outcome($result);
+                $delivery->record($key, $outcome);
+
+                if ($outcome === \MiningManager\Services\Notification\AlertDelivery::REFUSED) {
+                    Log::warning("Mining Manager: every channel refused schedule_mismatch for plan {$plan->id}; trying again on a later run");
+                    continue;
+                }
 
                 // Write through the query builder, not the model. This plan has
                 // been through loadDisplayNames(), which puts moon_name and
@@ -931,6 +1083,7 @@ class MoonPlannerService
                     'offset_minutes' => (int) $nearestOffset,
                 ]);
             } catch (\Throwable $e) {
+                $delivery->record($key, \MiningManager\Services\Notification\AlertDelivery::REFUSED);
                 Log::error("Mining Manager: failed to fire schedule_mismatch for plan {$plan->id}: " . $e->getMessage());
             }
         }
@@ -942,13 +1095,12 @@ class MoonPlannerService
      * Number of still-upcoming planned pulls for a refinery across the whole
      * horizon (not just one month). Powers the sidebar "planned N×" / "not
      * planned" indicator so operators can spot a skipped moon when planning a
-     * year out.
+     * year out. A pull too close to start any more is not one of them.
      */
     public function futurePlanCount(int $structureId): int
     {
         return MoonExtractionPlan::where('structure_id', $structureId)
-            ->active()
-            ->where('planned_arrival_time', '>', Carbon::now())
+            ->stillPossible(Carbon::now())
             ->count();
     }
 

@@ -15,6 +15,7 @@ return [
     'completed' => 'Completed',
     'expired' => 'Expired',
     'fractured' => 'Fractured',
+    'cancelled' => 'Cancelled',
     'past' => 'Past',
     
     // General Terms
@@ -27,8 +28,6 @@ return [
     'extraction_id' => 'ID',
     
     // Statistics
-    'active_extractions' => 'Active Extractions',
-    'ready_to_mine' => 'Ready to Mine',
     'upcoming_7d' => 'Next 7 Days',
     'next_week' => 'Next Week',
     'this_month' => 'This Month',
@@ -424,9 +423,9 @@ return [
     'income_intro_refined' => 'What this moon would bring the corporation. A refinery earns the tax members pay on what they mine, at the members\' rates on refined value. A Metenox Moon Drill keeps everything it drills. Both less fuel.',
     'income_intro_ore' => 'What this moon would bring the corporation. A refinery earns the tax members pay on what they mine, at the members\' rates on ore value. A Metenox Moon Drill keeps everything it drills. Both less fuel.',
     'income_share_label' => 'Share of each chunk mined:',
-    'income_share_moon' => 'Average of this moon\'s last :count archived chunks.',
-    'income_share_corporation' => 'This moon has no archived chunks, so this is the average of your refineries\' last :count.',
-    'income_share_none' => 'No archived chunks to go on yet, so this starts at the whole chunk.',
+    'income_share_moon' => 'Starts at the whole chunk. This moon\'s last :count archived chunks averaged :share% mined.',
+    'income_share_corporation' => 'Starts at the whole chunk. This moon has no archived chunks yet, and your refineries\' last :count averaged :share% mined.',
+    'income_share_none' => 'Starts at the whole chunk. There are no archived chunks to compare with yet.',
     'income_refinery' => ':hull refinery',
     'income_tax' => 'Tax from members',
     'income_metenox' => 'Metenox Moon Drill',
@@ -460,4 +459,16 @@ return [
     'income_material' => 'Material',
     'income_quantity' => 'Quantity',
     'income_value' => 'Value',
+
+    // Moon export
+    'export_title' => 'Export our moons',
+    'export_desc' => 'Every moon the Moon Owner Corporation holds, with its structure, composition and the refined value of a 30 and a 56 day extraction, without a yield rig and with one. Metenox drills add fuel and profit after fuel.',
+    'export_include_metenox' => 'Include Metenox drills',
+    'export_xlsx' => 'Excel',
+    'export_pdf' => 'PDF',
+    'export_csv' => 'CSV',
+    'export_no_access' => 'Exporting the moons needs the Director, Admin or Moon Manager permission.',
+    'export_no_owner' => 'Set the Moon Owner Corporation under Settings, General first. The export lists that corporation\'s moons.',
+    'export_no_moons' => 'SeAT lists no refinery with a moon drill for the Moon Owner Corporation, and no Metenox drill either if you asked for them.',
+    'export_failed' => 'The export could not be made. The log has the reason.',
 ];

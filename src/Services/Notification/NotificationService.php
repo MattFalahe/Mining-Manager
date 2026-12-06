@@ -33,6 +33,7 @@ use Exception;
  *  - Moon: moon_ready (chunk arrival), jackpot_detected
  *  - Theft: theft_detected, critical_theft, active_theft, incident_resolved
  *  - Report: report_generated
+ *  - Plugin health: price_provider, moon_scan_missing, plugin_health
  *  - Custom (ad-hoc message)
  *
  * Consolidated from an earlier two-dispatcher design (NotificationService
@@ -62,6 +63,7 @@ class NotificationService
     const TYPE_PRICE_PROVIDER = 'price_provider';
     const TYPE_MOON_SCAN_MISSING = 'moon_scan_missing';
     const TYPE_SETTINGS_MOVED = 'settings_moved';
+    const TYPE_PLUGIN_HEALTH = 'plugin_health';
     const TYPE_EVENT_CREATED = 'event_created';
     const TYPE_EVENT_STARTED = 'event_started';
     const TYPE_EVENT_COMPLETED = 'event_completed';
@@ -88,6 +90,18 @@ class NotificationService
     const TYPE_INCIDENT_RESOLVED = 'incident_resolved';
     const TYPE_REPORT_GENERATED = 'report_generated';
     const TYPE_CUSTOM = 'custom';
+
+    /** Webhook switches that reach every bound webhook, whatever its scope. */
+    const GLOBAL_WEBHOOK_TYPES = ['report_generated', 'plugin_health'];
+
+    /** Also reach the webhooks of the miner's own corporation. */
+    const INDIVIDUAL_TAX_WEBHOOK_TYPES = ['tax_reminder', 'tax_invoice', 'tax_overdue'];
+
+    /** Also reach the webhooks of the event's corporation, or of every home corporation. */
+    const EVENT_WEBHOOK_TYPES = ['event_created', 'event_started', 'event_completed', 'event_review'];
+
+    /** Also reach the webhooks of the corporation that owns the structure. */
+    const STRUCTURE_ALERT_WEBHOOK_TYPES = ['extraction_at_risk', 'extraction_lost'];
 
     /**
      * Settings manager
@@ -199,7 +213,72 @@ class NotificationService
             $data['formatted_credit_applied'] = number_format($creditApplied, 2) . ' ISK';
         }
 
-        return $this->send(self::TYPE_TAX_REMINDER, [$characterId], $data);
+        return $this->send(self::TYPE_TAX_REMINDER, [$characterId], $data + self::partWaivedData($context));
+    }
+
+    /**
+     * What was waived on the bills a reminder or overdue notice is about,
+     * for the caller to pass as context. Only bills with something left to
+     * pay count, since only those are what the notice asks for.
+     *
+     * @param iterable<\MiningManager\Models\MiningTax> $bills
+     * @return array{part_waived?: float, part_waived_share?: int|null}
+     */
+    public static function partWaivedContext(iterable $bills): array
+    {
+        $waived = 0.0;
+        $shares = [];
+
+        foreach ($bills as $bill) {
+            if ($bill->getRemainingBalance() <= 0 || !$bill->isPartWaived()) {
+                continue;
+            }
+
+            $waived += $bill->getPartWaived();
+            $shares[$bill->getPartWaivedShare()] = true;
+        }
+
+        if ($waived <= 0) {
+            return [];
+        }
+
+        return [
+            'part_waived' => round($waived, 2),
+            // One share for every bill reads as "50%"; a mix has no one share.
+            'part_waived_share' => count($shares) === 1 ? (int) array_key_first($shares) : null,
+        ];
+    }
+
+    /**
+     * The mail's Amount line, followed by what was waived when part was.
+     */
+    private function partWaivedMailLine(array $data): string
+    {
+        return !empty($data['formatted_part_waived'])
+            ? " left to pay\nWaived: {$data['formatted_part_waived']}"
+            : '';
+    }
+
+    /**
+     * The waived part of a notice's data: the member is told what is left to
+     * pay and how much was waived, so a smaller figure than the bill they
+     * remember is explained.
+     */
+    private static function partWaivedData(array $context): array
+    {
+        $waived = round((float) ($context['part_waived'] ?? 0), 2);
+
+        if ($waived <= 0) {
+            return [];
+        }
+
+        $share = $context['part_waived_share'] ?? null;
+
+        return [
+            'part_waived' => $waived,
+            'part_waived_share' => $share,
+            'formatted_part_waived' => number_format($waived, 2) . ' ISK' . ($share ? " ({$share}% of the bill)" : ''),
+        ];
     }
 
     /**
@@ -237,7 +316,12 @@ class NotificationService
             'miner_corporation_id' => $this->resolveMinerCorporationId((int) $invoice->character_id),
         ];
 
-        return $this->send(self::TYPE_TAX_INVOICE, [$invoice->character_id], $data);
+        // The invoice is for what is left, so a share waived before it went
+        // out is said beside it.
+        $bill = $invoice->miningTax;
+
+        return $this->send(self::TYPE_TAX_INVOICE, [$invoice->character_id], $data
+            + ($bill ? self::partWaivedData(self::partWaivedContext([$bill])) : []));
     }
 
     /**
@@ -277,7 +361,7 @@ class NotificationService
             $data['formatted_credit_applied'] = number_format($creditApplied, 2) . ' ISK';
         }
 
-        return $this->send(self::TYPE_TAX_OVERDUE, [$characterId], $data);
+        return $this->send(self::TYPE_TAX_OVERDUE, [$characterId], $data + self::partWaivedData($context));
     }
 
     /**
@@ -338,6 +422,83 @@ class NotificationService
     public function sendSettingsMoved(array $data): array
     {
         return $this->send(self::TYPE_SETTINGS_MOVED, [], $data);
+    }
+
+    /**
+     * The Plugin Health report: what this install needs and what cannot reach
+     * anybody, or the all-clear when the list has emptied. See PluginHealth.
+     *
+     * @param array<int, array<string, string>> $findings
+     */
+    public function sendPluginHealth(array $findings): array
+    {
+        $needsDecision = array_filter($findings, fn ($f) => ($f['severity'] ?? '') === PluginHealth::SEVERITY_CONFIG);
+
+        return $this->send(self::TYPE_PLUGIN_HEALTH, [], [
+            'findings' => array_values($findings),
+            'count' => count($findings),
+            'needs_decision' => $needsDecision !== [],
+            'description' => match (true) {
+                $findings === [] => 'Everything Mining Manager was waiting on has been dealt with.',
+                $needsDecision !== [] => 'Something here is waiting on an admin decision.',
+                default => 'Nothing here is urgent, but these are not doing what you would expect.',
+            },
+        ]);
+    }
+
+    private function pluginHealthTitle(array $data): string
+    {
+        // A preview with no report behind it gets the type's name.
+        if (!isset($data['count'])) {
+            return '🩺 Mining Manager Health';
+        }
+
+        $count = (int) $data['count'];
+
+        return $count === 0
+            ? '✅ Mining Manager: nothing outstanding'
+            : '🩺 Mining Manager health: ' . $count . ' ' . ($count === 1 ? 'thing' : 'things') . ' to look at';
+    }
+
+    /**
+     * Green for the all-clear, amber while a decision waits on an admin,
+     * indigo for the rest: news about the plugin itself, not an alarm.
+     */
+    private function pluginHealthColour(array $data): int
+    {
+        if ((int) ($data['count'] ?? 0) === 0) {
+            return 0x2ECC71;
+        }
+
+        return !empty($data['needs_decision']) ? 0xE0A800 : 0x667EEA;
+    }
+
+    /**
+     * One field per finding, as many as an embed takes. Where to fix it goes
+     * under each, so the message can be acted on without opening the plugin
+     * to find out.
+     */
+    private function pluginHealthFields(array $data, bool $slack): array
+    {
+        $fields = [];
+
+        foreach (array_slice($data['findings'] ?? [], 0, 10) as $finding) {
+            $prefix = ($finding['severity'] ?? '') === PluginHealth::SEVERITY_CONFIG ? '⚙️' : '⚠️';
+            $value = (string) ($finding['detail'] ?? '');
+
+            if (!empty($finding['action'])) {
+                $value .= "\n" . ($slack ? '*Where:* ' : '**Where:** ') . $finding['action'];
+            }
+
+            $title = $prefix . ' ' . ($finding['title'] ?? 'Finding');
+            $value = mb_substr($value, 0, 1024);
+
+            $fields[] = $slack
+                ? ['title' => $title, 'value' => $value, 'short' => false]
+                : ['name' => mb_substr($title, 0, 256), 'value' => $value, 'inline' => false];
+        }
+
+        return $fields;
     }
 
     /**
@@ -796,6 +957,7 @@ class NotificationService
             'is_current_month' => $isCurrentMonth,
             'estimated_tax' => $taxes['estimated_tax'] ?? 0,
             'total_paid' => $taxes['total_paid'] ?? 0,
+            'waived' => $taxes['waived'] ?? 0,
             'unpaid' => $taxes['unpaid'] ?? 0,
             'collection_rate' => $taxes['collection_rate'] ?? null,
 
@@ -929,9 +1091,14 @@ class NotificationService
      * question for the same people: variant "final" when the chunk that
      * arrived was the refinery's last planned pull (arrived_at), variant
      * "restarted" when somebody started an extraction after it
-     * (chunk_arrival_time, final_pull), and variant "startable" when a pull
+     * (chunk_arrival_time, final_pull), variant "startable" when a pull
      * that was too far ahead can now be set up (planned_arrival_time,
-     * startable_from, next_is_final).
+     * startable_from, next_is_final), and variant "missed" when nobody
+     * started a planned pull in time (missed_pull, start_deadline,
+     * missed_was_final, then the next pull that can still happen:
+     * planned_arrival_time, next_is_final, startable_from, start_by, and
+     * next_running once it is set in game; running_arrival for a drill set
+     * on another timer; earliest_arrival when nothing is planned).
      *
      * @param array $data
      * @return array Result map from send()
@@ -939,8 +1106,20 @@ class NotificationService
     public function sendNextExtractionPlanned(array $data): array
     {
         $maxDays = \MiningManager\Services\Moon\MoonPlannerService::MAX_EXTRACTION_DAYS;
+        $minDays = \MiningManager\Services\Moon\MoonPlannerService::MIN_EXTRACTION_DAYS;
 
         $data['description'] = $data['description'] ?? match ($data['variant'] ?? null) {
+            'missed' => "❌ The pull planned for this refinery was not started in game in time. An extraction runs at least {$minDays} days, so it can no longer arrive on plan. It stays on the Moon Planner, marked missed."
+                . (!empty($data['next_running'])
+                    ? ' The next planned pull below is already running in game.'
+                    : (!empty($data['running_arrival'])
+                        ? ' An extraction is already running on this refinery on another timer, so check the planner.'
+                        : (!empty($data['planned_arrival_time'])
+                            ? ' Set the moon for the next planned pull below instead.'
+                            : ' Nothing else is planned for this refinery: plan its next pull on the Moon Planner.')))
+                . (!empty($data['missed_was_final'])
+                    ? " It was marked as the refinery's final pull, so the planner's reminders for this refinery start again. Mark another pull final if it is still winding down."
+                    : ''),
             'final' => "🏁 This was the last extraction planned for this refinery, and nothing is planned after it. Ask leadership, or whoever handles this station, about next steps if needed.",
             'restarted' => "⚠️ An extraction was started on this refinery, but its last pull is marked final on the planner. If it is carrying on, resume normal operations on its planner card. If not, check with whoever handles this station.",
             'startable' => "⏰ The pull planned for this refinery can now be set up in game. It was more than {$maxDays} days ahead, longer than an extraction can run, so this waited until it could be started. Starting it now gives the longest extraction that still arrives on plan, and so the biggest chunk.",
@@ -1281,6 +1460,7 @@ class NotificationService
             'tax_outstanding_digest' => self::TYPE_TAX_OUTSTANDING_DIGEST,
             'price_provider' => self::TYPE_PRICE_PROVIDER,
             'moon_scan_missing' => self::TYPE_MOON_SCAN_MISSING,
+            'plugin_health' => self::TYPE_PLUGIN_HEALTH,
             'event_created' => self::TYPE_EVENT_CREATED,
             'event_started' => self::TYPE_EVENT_STARTED,
             'event_completed' => self::TYPE_EVENT_COMPLETED,
@@ -1746,6 +1926,7 @@ class NotificationService
             self::TYPE_TAX_OUTSTANDING_DIGEST => 'tax_outstanding_digest',
             self::TYPE_PRICE_PROVIDER => 'price_provider',
             self::TYPE_MOON_SCAN_MISSING => 'moon_scan_missing',
+            self::TYPE_PLUGIN_HEALTH => 'plugin_health',
             self::TYPE_EVENT_CREATED => 'event_created',
             self::TYPE_EVENT_STARTED => 'event_started',
             self::TYPE_EVENT_COMPLETED => 'event_completed',
@@ -1789,7 +1970,7 @@ class NotificationService
     {
         // Never by EVE mail, which goes to characters, not to the people
         // looking after the plugin.
-        if ($type === self::TYPE_EVENT_REVIEW && $channel === self::CHANNEL_ESI) {
+        if (in_array($type, [self::TYPE_EVENT_REVIEW, self::TYPE_PLUGIN_HEALTH], true) && $channel === self::CHANNEL_ESI) {
             return false;
         }
 
@@ -1809,6 +1990,7 @@ class NotificationService
             self::TYPE_TAX_OUTSTANDING_DIGEST => 'tax_outstanding_digest',
             self::TYPE_PRICE_PROVIDER => 'price_provider',
             self::TYPE_MOON_SCAN_MISSING => 'moon_scan_missing',
+            self::TYPE_PLUGIN_HEALTH => 'plugin_health',
             self::TYPE_EVENT_CREATED => 'event_created',
             self::TYPE_EVENT_STARTED => 'event_started',
             self::TYPE_EVENT_COMPLETED => 'event_completed',
@@ -1862,8 +2044,7 @@ class NotificationService
      * For a check that runs every few hours and only counts something as said
      * once it was: asking first keeps it from writing a skipped send to the
      * notification log on every run while nobody has bound the alert. Only for
-     * corporation-scoped broadcasts whose webhook switch carries the type's
-     * own name.
+     * corporation-scoped broadcasts.
      */
     public function reachesAnyone(string $type): bool
     {
@@ -1884,8 +2065,216 @@ class NotificationService
             return true;
         }
 
-        return $this->hasAnyEnabledWebhook()
-            && $this->getMoonOwnerScopedWebhooks($type)->isNotEmpty();
+        if (!$this->hasAnyEnabledWebhook()) {
+            return false;
+        }
+
+        // Install-wide, so any webhook bound to it counts, whatever its scope.
+        if ($type === self::TYPE_PLUGIN_HEALTH) {
+            try {
+                return \MiningManager\Models\WebhookConfiguration::enabled()->forEvent($type)->exists();
+            } catch (\Throwable $e) {
+                return false;
+            }
+        }
+
+        return $this->getMoonOwnerScopedWebhooks($this->webhookSwitch($type))->isNotEmpty();
+    }
+
+    /**
+     * Whether an alert should wait rather than count as said: nothing would
+     * hear it now, and a webhook bound to it in the Moon Owner Corporation's
+     * scope is switched off. A type switched off, or one no webhook was ever
+     * bound to, has nobody to wait for.
+     *
+     * For corporation-scoped broadcasts, like reachesAnyone().
+     */
+    public function heldFor(string $type): bool
+    {
+        if (!$this->isTypeGloballyEnabled($type) || $this->reachesAnyone($type)) {
+            return false;
+        }
+
+        $moonOwnerCorpId = $this->settings->getTaxProgramCorporationId();
+
+        try {
+            return \MiningManager\Models\WebhookConfiguration::where('is_enabled', false)
+                ->forEvent($this->webhookSwitch($type))
+                ->where(function ($query) use ($moonOwnerCorpId) {
+                    $query->whereNull('corporation_id');
+                    if ($moonOwnerCorpId !== null) {
+                        $query->orWhere('corporation_id', $moonOwnerCorpId);
+                    }
+                })
+                ->exists();
+        } catch (\Throwable $e) {
+            Log::warning('Notifications: could not look for switched-off webhooks, so nothing is held', [
+                'notification_type' => $type,
+                'error' => $e->getMessage(),
+            ]);
+
+            return false;
+        }
+    }
+
+    /**
+     * The webhook switch a type is bound by. Moon Ready kept the switch's
+     * original name, moon_arrival; every other broadcast's carries its own.
+     */
+    protected function webhookSwitch(string $type): string
+    {
+        return $type === self::TYPE_MOON_READY ? 'moon_arrival' : $type;
+    }
+
+    /**
+     * Whether a message of this type would reach somebody if it fired now:
+     * by Slack, or by a webhook bound to it in a scope it is sent to. Unlike
+     * reachesAnyone(), which asks about the Moon Owner Corporation's
+     * broadcasts only, this follows each type's own scoping, for the Plugin
+     * Health report.
+     *
+     * EVE mail is left out: the channel cannot send yet, so counting it would
+     * hide an alert that reaches nobody.
+     */
+    public function deliversAnywhere(string $type): bool
+    {
+        if (!$this->isTypeGloballyEnabled($type)) {
+            return false;
+        }
+
+        if ((bool) $this->settings->getSetting('notifications.slack_enabled', false)
+            && $this->settings->getSetting('notifications.slack_webhook_url')
+            && $this->isTypeEnabledForChannel($type, self::CHANNEL_SLACK)) {
+            return true;
+        }
+
+        $switch = $this->webhookSwitch($type);
+        $widerScope = array_merge(
+            self::GLOBAL_WEBHOOK_TYPES,
+            self::INDIVIDUAL_TAX_WEBHOOK_TYPES,
+            self::EVENT_WEBHOOK_TYPES,
+            self::STRUCTURE_ALERT_WEBHOOK_TYPES
+        );
+
+        try {
+            $query = \MiningManager\Models\WebhookConfiguration::enabled()->forEvent($switch);
+
+            if (!in_array($switch, $widerScope, true)) {
+                $moonOwnerCorpId = $this->settings->getTaxProgramCorporationId();
+                $query->where(function ($query) use ($moonOwnerCorpId) {
+                    $query->whereNull('corporation_id');
+                    if ($moonOwnerCorpId !== null) {
+                        $query->orWhere('corporation_id', $moonOwnerCorpId);
+                    }
+                });
+            }
+
+            return $query->exists();
+        } catch (\Throwable $e) {
+            // Unable to tell is not the same as nobody, and a health report
+            // that cries wolf gets ignored.
+            return true;
+        }
+    }
+
+    /**
+     * Every type a webhook can be bound to, by category, with the label the
+     * settings pages use and the companion plugins it cannot fire without.
+     * The Routing Map draws from it and the Plugin Health report checks it,
+     * so the two cannot disagree about what exists.
+     *
+     * @return array<string, array{label: string, icon: string, types: array<string, array<string, mixed>>}>
+     */
+    public static function routeCategories(): array
+    {
+        return [
+            'tax' => [
+                'label' => 'Tax notifications',
+                'icon'  => 'fas fa-coins',
+                'types' => [
+                    'tax_generated'    => ['label' => 'Mining Taxes Summary',     'col' => 'notify_tax_generated'],
+                    'tax_announcement' => ['label' => 'New Invoices Announcement','col' => 'notify_tax_announcement'],
+                    'tax_reminder'     => ['label' => 'Tax Payment Reminder',     'col' => 'notify_tax_reminder'],
+                    'tax_invoice'      => ['label' => 'Tax Invoice Created',      'col' => 'notify_tax_invoice', 'role_blocked' => true],
+                    'tax_overdue'      => ['label' => 'Tax Payment Overdue',      'col' => 'notify_tax_overdue'],
+                ],
+            ],
+            'event' => [
+                'label' => 'Event notifications',
+                'icon'  => 'fas fa-calendar',
+                'types' => [
+                    'event_created'   => ['label' => 'Mining Event Created',   'col' => 'notify_event_created'],
+                    'event_started'   => ['label' => 'Mining Event Started',   'col' => 'notify_event_started'],
+                    'event_completed' => ['label' => 'Mining Event Completed', 'col' => 'notify_event_completed'],
+                    'event_review'    => ['label' => 'Event Review',           'col' => 'notify_event_review'],
+                ],
+            ],
+            'moon' => [
+                'label' => 'Moon notifications',
+                'icon'  => 'fas fa-moon',
+                'types' => [
+                    // Moon Ready's webhook switch kept its original name.
+                    'moon_ready'          => ['label' => 'Moon Chunk Ready',                'col' => 'notify_moon_arrival'],
+                    'jackpot_detected'    => ['label' => 'Jackpot Detected',                'col' => 'notify_jackpot_detected'],
+                    'moon_chunk_unstable' => ['label' => 'Moon Chunk Unstable',             'col' => 'notify_moon_chunk_unstable'],
+                    'extraction_started'  => ['label' => 'Extraction Started',              'col' => 'notify_extraction_started'],
+                    'next_extraction_planned' => ['label' => 'Next Extraction Planned',     'col' => 'notify_next_extraction_planned'],
+                    'schedule_mismatch'   => ['label' => 'Moon Scheduled Off-Plan',        'col' => 'notify_schedule_mismatch'],
+                    'refinery_gone' => ['label' => 'Refinery Gone (planned pulls removed)', 'col' => 'notify_refinery_gone'],
+                    'extraction_cancelled' => ['label' => 'Moon Extraction Cancelled', 'col' => 'notify_extraction_cancelled'],
+                    'moon_not_rescheduled' => ['label' => 'Moon Not Rescheduled (reminder)', 'col' => 'notify_moon_not_rescheduled'],
+                    'schedule_needs_filling' => ['label' => 'Moons Need Planning (one list)', 'col' => 'notify_schedule_needs_filling'],
+                    'tax_outstanding_digest' => ['label' => 'Outstanding Mining Tax (digest)', 'col' => 'notify_tax_outstanding_digest'],
+                    'extraction_at_risk'  => ['label' => 'Extraction at Risk (MC+SM)',      'col' => 'notify_extraction_at_risk',  'requires_mc' => true, 'requires_sm' => true],
+                    'extraction_lost'     => ['label' => 'Extraction Lost (MC+SM)',         'col' => 'notify_extraction_lost',     'requires_mc' => true, 'requires_sm' => true],
+                    'metenox_cargo_full'  => ['label' => 'Metenox Cargo Bay Full',          'col' => 'notify_metenox_cargo_full'],
+                ],
+            ],
+            'health' => [
+                'label' => 'Plugin health',
+                'icon'  => 'fas fa-heartbeat',
+                'types' => [
+                    'price_provider'    => ['label' => 'Price Provider Trouble', 'col' => 'notify_price_provider'],
+                    'moon_scan_missing' => ['label' => 'Moon Scan Missing',      'col' => 'notify_moon_scan_missing'],
+                    'plugin_health'     => ['label' => 'Plugin Health Report',   'col' => 'notify_plugin_health'],
+                ],
+            ],
+            'theft' => [
+                'label' => 'Theft detection',
+                'icon'  => 'fas fa-user-secret',
+                'types' => [
+                    'theft_detected'    => ['label' => 'Theft Detected',           'col' => 'notify_theft_detected'],
+                    'critical_theft'    => ['label' => 'Critical Theft',           'col' => 'notify_critical_theft'],
+                    'active_theft'      => ['label' => 'Active Theft in Progress', 'col' => 'notify_active_theft'],
+                    'incident_resolved' => ['label' => 'Incident Resolved',        'col' => 'notify_incident_resolved'],
+                ],
+            ],
+            'report' => [
+                'label' => 'Reports',
+                'icon'  => 'fas fa-chart-bar',
+                'types' => [
+                    'report_generated' => ['label' => 'Report Generated', 'col' => 'notify_report_generated'],
+                ],
+            ],
+        ];
+    }
+
+    /**
+     * Whether the companion plugins a type rides on are installed. The
+     * extraction alerts come in over Manager Core's event bus with Structure
+     * Manager's payload, so without either they never fire.
+     */
+    public static function companionPluginsPresent(array $typeDef): bool
+    {
+        if (!empty($typeDef['requires_mc']) && !class_exists(\ManagerCore\Services\EventBus::class)) {
+            return false;
+        }
+
+        if (!empty($typeDef['requires_sm']) && !class_exists(\StructureManager\Helpers\FuelCalculator::class)) {
+            return false;
+        }
+
+        return true;
     }
 
     /**
@@ -1999,6 +2388,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => 'price_provider',
             self::TYPE_MOON_SCAN_MISSING => 'moon_scan_missing',
             self::TYPE_SETTINGS_MOVED => 'settings_moved',
+            self::TYPE_PLUGIN_HEALTH => 'plugin_health',
             self::TYPE_EVENT_CREATED => 'event_created',
             self::TYPE_EVENT_STARTED => 'event_started',
             self::TYPE_EVENT_COMPLETED => 'event_completed',
@@ -2039,8 +2429,8 @@ class NotificationService
         }
 
         // Webhook scoping rules:
-        //  - Report notifications (report_generated): GLOBAL — reports
-        //    aggregate across the install, not a single corp.
+        //  - Report notifications (report_generated) and the Plugin Health
+        //    report: GLOBAL — both describe the whole install, not a corp.
         //  - Individual tax notifications (tax_reminder / tax_invoice /
         //    tax_overdue): scoped to NULL + Tax Program Corp + the MINER'S
         //    OWN corp. Lets each mining-group director see their own
@@ -2052,10 +2442,10 @@ class NotificationService
         //    reach that corp's webhook. Parallel to the tax-routing model.
         //  - Everything else (broadcast tax_*, moon_*, theft_*): scoped to
         //    the Tax Program / Moon Owner Corporation only.
-        $eventTypesThatAreGlobal = ['report_generated'];
-        $individualTaxEventTypes = ['tax_reminder', 'tax_invoice', 'tax_overdue'];
-        $eventDispatchTypes = ['event_created', 'event_started', 'event_completed', 'event_review'];
-        $structureAlertTypes = ['extraction_at_risk', 'extraction_lost'];
+        $eventTypesThatAreGlobal = self::GLOBAL_WEBHOOK_TYPES;
+        $individualTaxEventTypes = self::INDIVIDUAL_TAX_WEBHOOK_TYPES;
+        $eventDispatchTypes = self::EVENT_WEBHOOK_TYPES;
+        $structureAlertTypes = self::STRUCTURE_ALERT_WEBHOOK_TYPES;
 
         if (in_array($eventType, $eventTypesThatAreGlobal, true)) {
             $webhooks = \MiningManager\Models\WebhookConfiguration::enabled()
@@ -2285,11 +2675,15 @@ class NotificationService
             default => 'You have a pending tax notification.',
         };
 
+        $line = "{$mentionStr} — {$action}";
+
         if ($typeSettings['show_amount'] && isset($data['formatted_amount'])) {
-            return "{$mentionStr} — {$action} Amount: {$data['formatted_amount']}";
+            return !empty($data['formatted_part_waived'])
+                ? "{$line} Left to pay: {$data['formatted_amount']}, after {$data['formatted_part_waived']} waived."
+                : "{$line} Amount: {$data['formatted_amount']}";
         }
 
-        return "{$mentionStr} — {$action}";
+        return $line;
     }
 
     /**
@@ -2315,7 +2709,7 @@ class NotificationService
                     "Amount: %s\nDue Date: %s\nDays Remaining: %d\n%s\n" .
                     "Please make your payment before the due date to avoid any penalties.\n\n" .
                     "Thank you,\n%s Management",
-                    $data['formatted_amount'],
+                    $data['formatted_amount'] . $this->partWaivedMailLine($data),
                     $data['due_date'],
                     $data['days_remaining'],
                     !empty($data['formatted_credit_applied'])
@@ -2331,7 +2725,7 @@ class NotificationService
                     "Amount: %s\nDue Date: %s\n" .
                     "Please use direct wallet transfer with your tax code.\n\n" .
                     "Thank you,\n%s Management",
-                    $data['formatted_amount'],
+                    $data['formatted_amount'] . $this->partWaivedMailLine($data),
                     $data['due_date'],
                     $this->getCorpName()
                 )
@@ -2343,7 +2737,7 @@ class NotificationService
                     "Amount: %s\nDue Date: %s\nDays Overdue: %d\n\n" .
                     "Please make your payment as soon as possible.\n\n" .
                     "Thank you,\n%s Management",
-                    $data['formatted_amount'],
+                    $data['formatted_amount'] . $this->partWaivedMailLine($data),
                     $data['due_date'],
                     $data['days_overdue'],
                     $this->getCorpName()
@@ -2532,6 +2926,7 @@ class NotificationService
                 'subject' => sprintf(match ($data['variant']) {
                     'final' => 'Final Extraction: %s',
                     'startable' => 'Next Pull Can Be Started: %s',
+                    'missed' => 'Planned Pull Missed: %s',
                     default => 'Extraction Started After the Final Pull: %s',
                 }, $data['structure_name'] ?? 'Refinery'),
                 'body' => sprintf(
@@ -2544,6 +2939,14 @@ class NotificationService
                         'startable' => 'Next Pull Planned: ' . ($data['planned_arrival_time'] ?? 'Unknown')
                             . (!empty($data['next_is_final']) ? ' (final pull)' : '')
                             . "\nCan Be Started From: " . ($data['startable_from'] ?? 'Unknown'),
+                        'missed' => 'Missed Pull: ' . ($data['missed_pull'] ?? 'Unknown')
+                            . "\nHad To Start By: " . ($data['start_deadline'] ?? 'Unknown')
+                            . "\nNext Pull Planned: " . ($data['planned_arrival_time'] ?? 'Nothing planned')
+                            . (!empty($data['next_is_final']) ? ' (final pull)' : '')
+                            . (!empty($data['startable_from']) ? "\nCan Be Started From: " . $data['startable_from'] : '')
+                            . (!empty($data['start_by']) ? "\nStart By: " . $data['start_by'] : '')
+                            . (!empty($data['running_arrival']) ? "\nIn Game Now: chunk due " . $data['running_arrival'] : '')
+                            . (!empty($data['earliest_arrival']) ? "\nEarliest Chunk If Started Now: " . $data['earliest_arrival'] : ''),
                         default => 'Chunk Due: ' . ($data['chunk_arrival_time'] ?? 'Unknown') . "\nFinal Pull: " . ($data['final_pull'] ?? 'Unknown'),
                     },
                     $this->getCorpName()
@@ -2745,6 +3148,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => 'warning',
             self::TYPE_MOON_SCAN_MISSING => '#E67E22',
             self::TYPE_SETTINGS_MOVED => '#667EEA',
+            self::TYPE_PLUGIN_HEALTH => sprintf('#%06X', $this->pluginHealthColour($data)),
             self::TYPE_TAX_REMINDER => 'warning',
             self::TYPE_TAX_INVOICE => 'warning',
             self::TYPE_TAX_GENERATED => 'good',
@@ -2783,6 +3187,7 @@ class NotificationService
                 : "Price provider " . ($data['provider'] ?? 'unknown') . " is answering again",
             self::TYPE_MOON_SCAN_MISSING => "🛰️ " . $this->moonScanTotalLine($data) . (!empty($data['description']) ? "\n" . $data['description'] : ''),
             self::TYPE_SETTINGS_MOVED => "⚙️ Settings moved into tax profiles" . (!empty($data['description']) ? "\n" . $data['description'] : ''),
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthTitle($data) . (!empty($data['description']) ? "\n" . $data['description'] : ''),
             self::TYPE_EVENT_CREATED => "New Event Created: {$data['event_name']}",
             self::TYPE_EVENT_STARTED => "Event Started: {$data['event_name']}",
             self::TYPE_EVENT_COMPLETED => !empty($data['final']) ? "Event Results: {$data['event_name']}" : "Event Completed: {$data['event_name']}",
@@ -2796,6 +3201,13 @@ class NotificationService
                 'restarted' => "⚠️ Extraction started on " . ($data['structure_name'] ?? 'a refinery') . " after its final pull",
                 'startable' => "⏰ The pull planned for " . ($data['structure_name'] ?? 'a refinery') . " at " . ($data['planned_arrival_time'] ?? '?')
                     . (!empty($data['next_is_final']) ? ' (its final pull)' : '') . " can now be set up in game",
+                'missed' => "❌ The pull planned for " . ($data['structure_name'] ?? 'a refinery') . " at " . ($data['missed_pull'] ?? '?')
+                    . " was not started in time" . (!empty($data['planned_arrival_time'])
+                        ? ': next pull ' . $data['planned_arrival_time'] . (!empty($data['next_is_final']) ? ' (its final pull)' : '')
+                            . (!empty($data['next_running']) ? ', already running in game' : '')
+                        : (!empty($data['running_arrival'])
+                            ? ': a drill is already running in game, chunk due ' . $data['running_arrival']
+                            : ': nothing else is planned')),
                 default => "🗓️ Next pull planned for " . ($data['structure_name'] ?? 'this refinery') . " — " . ($data['planned_arrival_time'] ?? 'see planner')
                     . (!empty($data['next_is_final']) ? ' (its final pull)' : '')
                     . (!empty($data['startable_from']) ? ', too far ahead to set up yet: it can be started from ' . $data['startable_from'] : ''),
@@ -3121,6 +3533,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => 15158332, // Red while it is failing; the title says which way it went
             self::TYPE_MOON_SCAN_MISSING => 0xE67E22, // Orange: valued from a fallback until somebody scans
             self::TYPE_SETTINGS_MOVED => 0x667EEA, // Indigo: news about the plugin itself
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthColour($data),
             self::TYPE_TAX_REMINDER => 16776960, // Yellow
             self::TYPE_TAX_INVOICE => 16776960, // Yellow (action required, same as reminder)
             self::TYPE_TAX_GENERATED => 3447003, // Teal
@@ -3140,6 +3553,7 @@ class NotificationService
             self::TYPE_NEXT_EXTRACTION_PLANNED => match ($data['variant'] ?? null) {
                 'final' => 0xE67E22, // Orange: the planner's colour for a final pull
                 'restarted' => 0xF39C12, // Amber: somebody should look
+                'missed' => 0xE74C3C, // Red: a planned pull will not happen
                 default => 0x9B59B6, // Purple — planner nudge
             },
             self::TYPE_SCHEDULE_MISMATCH => 0xC0392B, // Red — scheduled off-plan
@@ -3165,6 +3579,7 @@ class NotificationService
             self::TYPE_PRICE_PROVIDER => '💱 Price Provider',
             self::TYPE_MOON_SCAN_MISSING => '🛰️ Moon Scan Missing',
             self::TYPE_SETTINGS_MOVED => '⚙️ Settings Moved Into Tax Profiles',
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthTitle($data),
             self::TYPE_EVENT_CREATED => '📅 New Mining Event',
             self::TYPE_EVENT_STARTED => '🚀 Mining Event Started',
             self::TYPE_EVENT_COMPLETED => !empty($data['final']) ? '🏆 Mining Event Results' : '🏁 Mining Event Completed',
@@ -3181,6 +3596,7 @@ class NotificationService
                 'final' => '🏁 Final Extraction',
                 'restarted' => '⚠️ Extraction Started After the Final Pull',
                 'startable' => '⏰ Next Pull Can Be Started',
+                'missed' => '❌ Planned Pull Missed',
                 default => '🗓️ Next Extraction Planned',
             },
             self::TYPE_SCHEDULE_MISMATCH => '⚠️ Moon Scheduled Off-Plan',
@@ -3242,7 +3658,10 @@ class NotificationService
                 isset($data['help_url']) ? ['title' => 'How to Pay', 'value' => '<' . $data['help_url'] . '|Payment Guide>', 'short' => true] : null,
             ])),
             self::TYPE_TAX_REMINDER, self::TYPE_TAX_INVOICE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['title' => 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                ($data['show_amount'] ?? true) ? ['title' => !empty($data['formatted_part_waived']) ? 'Left to Pay' : 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['title' => 'Waived', 'value' => $data['formatted_part_waived'], 'short' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['title' => 'Already covered from balance', 'value' => $data['formatted_credit_applied'], 'short' => true]
                     : null,
@@ -3270,7 +3689,10 @@ class NotificationService
                 !empty($data['tax_page_url']) ? ['title' => 'Full list', 'value' => '<' . $data['tax_page_url'] . '|Outstanding tax>', 'short' => false] : null,
             ])),
             self::TYPE_TAX_OVERDUE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['title' => 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                ($data['show_amount'] ?? true) ? ['title' => !empty($data['formatted_part_waived']) ? 'Left to Pay' : 'Amount', 'value' => $data['formatted_amount'], 'short' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['title' => 'Waived', 'value' => $data['formatted_part_waived'], 'short' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['title' => 'Already covered from balance', 'value' => $data['formatted_credit_applied'], 'short' => true]
                     : null,
@@ -3340,8 +3762,14 @@ class NotificationService
                 isset($data['arrived_at']) ? ['title' => 'Chunk Arrived', 'value' => $data['arrived_at'], 'short' => true] : null,
                 isset($data['chunk_arrival_time']) ? ['title' => 'Chunk Due', 'value' => $data['chunk_arrival_time'], 'short' => true] : null,
                 isset($data['final_pull']) ? ['title' => 'Final Pull', 'value' => $data['final_pull'], 'short' => true] : null,
+                isset($data['missed_pull']) ? ['title' => 'Missed Pull', 'value' => $data['missed_pull'] . (!empty($data['missed_was_final']) ? ' (final pull)' : ''), 'short' => true] : null,
+                isset($data['start_deadline']) ? ['title' => 'Had To Start By', 'value' => $data['start_deadline'], 'short' => true] : null,
                 isset($data['planned_arrival_time']) ? ['title' => 'Next Pull Planned', 'value' => $data['planned_arrival_time'] . (!empty($data['next_is_final']) ? ' (final pull)' : ''), 'short' => true] : null,
+                ($data['variant'] ?? null) === 'missed' && !isset($data['planned_arrival_time']) ? ['title' => 'Next Pull Planned', 'value' => 'Nothing planned', 'short' => true] : null,
                 !empty($data['startable_from']) ? ['title' => 'Can Be Started From', 'value' => $data['startable_from'], 'short' => true] : null,
+                !empty($data['start_by']) ? ['title' => 'Start By', 'value' => $data['start_by'], 'short' => true] : null,
+                !empty($data['running_arrival']) ? ['title' => 'In Game Now', 'value' => 'Chunk due ' . $data['running_arrival'], 'short' => true] : null,
+                !empty($data['earliest_arrival']) ? ['title' => 'Earliest Chunk If Started Now', 'value' => $data['earliest_arrival'], 'short' => true] : null,
                 !empty($data['cadence_label']) ? ['title' => 'Cadence', 'value' => $data['cadence_label'], 'short' => true] : null,
                 !empty($data['source']) ? ['title' => 'Source', 'value' => ucfirst($data['source']), 'short' => true] : null,
                 !empty($data['planner_url']) ? ['title' => 'Planner', 'value' => '<' . $data['planner_url'] . '|Open Moon Planner>', 'short' => false] : null,
@@ -3387,6 +3815,7 @@ class NotificationService
                 !empty($data['configured']) ? ['title' => 'Configured corporations', 'value' => $data['configured'], 'short' => false] : null,
                 !empty($data['report_url']) ? ['title' => 'Full report', 'value' => '<' . $data['report_url'] . '|Settings, Maintenance>', 'short' => false] : null,
             ])),
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthFields($data, true),
             self::TYPE_MOON_SCAN_MISSING => array_values(array_filter([
                 !empty($data['reminder']) ? ['title' => 'Reminder', 'value' => 'Daily, until each moon is scanned', 'short' => false] : null,
                 !empty($data['moons_url']) ? ['title' => 'Add a scan', 'value' => '<' . $data['moons_url'] . "|Open SeAT's Moons Reporter>", 'short' => false] : null,
@@ -3537,7 +3966,10 @@ class NotificationService
                 isset($data['help_url']) ? ['name' => '❓ How to Pay', 'value' => '[Payment Guide](' . $data['help_url'] . ')', 'inline' => true] : null,
             ])),
             self::TYPE_TAX_REMINDER => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['name' => '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                ($data['show_amount'] ?? true) ? ['name' => !empty($data['formatted_part_waived']) ? '💰 Left to Pay' : '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['name' => '🤝 Waived', 'value' => $data['formatted_part_waived'], 'inline' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['name' => '🐷 Already covered from balance', 'value' => $data['formatted_credit_applied'], 'inline' => true]
                     : null,
@@ -3547,7 +3979,10 @@ class NotificationService
                 isset($data['help_url']) ? ['name' => '❓ How to Pay', 'value' => '[Payment Guide](' . $data['help_url'] . ')', 'inline' => true] : null,
             ])),
             self::TYPE_TAX_INVOICE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['name' => '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                ($data['show_amount'] ?? true) ? ['name' => !empty($data['formatted_part_waived']) ? '💰 Left to Pay' : '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['name' => '🤝 Waived', 'value' => $data['formatted_part_waived'], 'inline' => true]
+                    : null,
                 ['name' => '📅 Due Date', 'value' => $data['due_date'], 'inline' => true],
                 isset($data['my_taxes_url']) ? ['name' => '📋 My Taxes', 'value' => '[View My Taxes](' . $data['my_taxes_url'] . ')', 'inline' => true] : null,
                 isset($data['help_url']) ? ['name' => '❓ How to Pay', 'value' => '[Payment Guide](' . $data['help_url'] . ')', 'inline' => true] : null,
@@ -3583,7 +4018,10 @@ class NotificationService
                     : null,
             ])),
             self::TYPE_TAX_OVERDUE => array_values(array_filter([
-                ($data['show_amount'] ?? true) ? ['name' => '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                ($data['show_amount'] ?? true) ? ['name' => !empty($data['formatted_part_waived']) ? '💰 Left to Pay' : '💰 Amount', 'value' => $data['formatted_amount'], 'inline' => true] : null,
+                (($data['show_amount'] ?? true) && !empty($data['formatted_part_waived']))
+                    ? ['name' => '🤝 Waived', 'value' => $data['formatted_part_waived'], 'inline' => true]
+                    : null,
                 (($data['show_amount'] ?? true) && !empty($data['formatted_credit_applied']))
                     ? ['name' => '🐷 Already covered from balance', 'value' => $data['formatted_credit_applied'], 'inline' => true]
                     : null,
@@ -3606,6 +4044,9 @@ class NotificationService
                 ] : null,
                 (empty($data['is_current_month']) && !empty($data['total_paid']) && $data['total_paid'] > 0)
                     ? ['name' => '✅ Total Paid', 'value' => number_format($data['total_paid'], 0) . ' ISK', 'inline' => true]
+                    : null,
+                (empty($data['is_current_month']) && !empty($data['waived']) && $data['waived'] > 0)
+                    ? ['name' => '🤝 Waived', 'value' => number_format($data['waived'], 0) . ' ISK', 'inline' => true]
                     : null,
                 (empty($data['is_current_month']) && !empty($data['unpaid']) && $data['unpaid'] > 0)
                     ? ['name' => '❌ Outstanding', 'value' => number_format($data['unpaid'], 0) . ' ISK', 'inline' => true]
@@ -3671,8 +4112,14 @@ class NotificationService
                 isset($data['arrived_at']) ? ['name' => '📥 Chunk Arrived', 'value' => $this->withEveSuffix($data['arrived_at']), 'inline' => true] : null,
                 isset($data['chunk_arrival_time']) ? ['name' => '⏳ Chunk Due', 'value' => $this->withEveSuffix($data['chunk_arrival_time']), 'inline' => true] : null,
                 isset($data['final_pull']) ? ['name' => '🏁 Final Pull', 'value' => $this->withEveSuffix($data['final_pull']), 'inline' => true] : null,
+                isset($data['missed_pull']) ? ['name' => '❌ Missed Pull', 'value' => $this->withEveSuffix($data['missed_pull']) . (!empty($data['missed_was_final']) ? ' (final pull)' : ''), 'inline' => true] : null,
+                isset($data['start_deadline']) ? ['name' => '⌛ Had To Start By', 'value' => $this->withEveSuffix($data['start_deadline']), 'inline' => true] : null,
                 isset($data['planned_arrival_time']) ? ['name' => '🗓️ Next Pull Planned', 'value' => $this->withEveSuffix($data['planned_arrival_time']) . (!empty($data['next_is_final']) ? ' (final pull)' : ''), 'inline' => true] : null,
+                ($data['variant'] ?? null) === 'missed' && !isset($data['planned_arrival_time']) ? ['name' => '🗓️ Next Pull Planned', 'value' => 'Nothing planned', 'inline' => true] : null,
                 !empty($data['startable_from']) ? ['name' => '⏰ Can Be Started From', 'value' => $this->withEveSuffix($data['startable_from']), 'inline' => true] : null,
+                !empty($data['start_by']) ? ['name' => '⏱️ Start By', 'value' => $this->withEveSuffix($data['start_by']), 'inline' => true] : null,
+                !empty($data['running_arrival']) ? ['name' => '⛏️ In Game Now', 'value' => 'Chunk due ' . $this->withEveSuffix($data['running_arrival']), 'inline' => true] : null,
+                !empty($data['earliest_arrival']) ? ['name' => '📅 Earliest Chunk If Started Now', 'value' => $this->withEveSuffix($data['earliest_arrival']), 'inline' => true] : null,
                 !empty($data['cadence_label']) ? ['name' => '🔁 Cadence', 'value' => $data['cadence_label'], 'inline' => true] : null,
                 !empty($data['source']) ? [
                     'name' => '📋 Source',
@@ -3723,6 +4170,7 @@ class NotificationService
                 !empty($data['configured']) ? ['name' => '🏢 Configured corporations', 'value' => $data['configured'], 'inline' => false] : null,
                 !empty($data['report_url']) ? ['name' => '🔗 Full report', 'value' => '[Settings, Maintenance](' . $data['report_url'] . ')', 'inline' => false] : null,
             ])),
+            self::TYPE_PLUGIN_HEALTH => $this->pluginHealthFields($data, false),
             self::TYPE_MOON_SCAN_MISSING => array_values(array_filter([
                 ['name' => '📊 Total', 'value' => $this->moonScanTotalLine($data), 'inline' => false],
                 !empty($data['reminder']) ? ['name' => '🔁 Reminder', 'value' => 'Daily, until each moon is scanned', 'inline' => false] : null,

@@ -117,7 +117,7 @@ class TaxCodeGeneratorService
     public function getPaymentInstructions(TaxCode $taxCode): string
     {
         $fullCode = $taxCode->getFullCode();
-        $amount = number_format($taxCode->miningTax->amount_owed, 2);
+        $amount = number_format($taxCode->miningTax->getRemainingBalance(), 2);
 
         return "Please send {$amount} ISK to [Corporation Wallet] with the following in the description: {$fullCode}";
     }
@@ -239,7 +239,7 @@ class TaxCodeGeneratorService
         return [
             'valid' => true,
             'tax_code' => $taxCode,
-            'amount' => $taxCode->miningTax->amount_owed,
+            'amount' => $taxCode->miningTax->getRemainingBalance(),
             'message' => 'Tax code is valid',
         ];
     }

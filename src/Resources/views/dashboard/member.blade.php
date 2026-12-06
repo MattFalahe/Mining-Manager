@@ -4,7 +4,7 @@
 @section('page_header', trans('mining-manager::dashboard.member_dashboard'))
 
 @push('head')
-<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=10">
+<link rel="stylesheet" href="{{ asset('vendor/mining-manager/css/mining-manager-dashboard.css') }}?v=11">
 <style>
 /* ULTRA-AGGRESSIVE CSS OVERRIDES - INLINE TO BEAT EVERYTHING */
 .mining-dashboard .tab-content {
@@ -580,6 +580,13 @@ const miningIncomeChart = new Chart(miningIncomeCtx, {
                 data: chartData.miningIncome.tax_paid,
                 backgroundColor: 'rgba(255, 0, 132, 0.8)',
                 borderColor: 'rgba(255, 0, 132, 1)',
+                borderWidth: 1
+            },
+            {
+                label: '{{ trans("mining-manager::dashboard.tax_waived") }}',
+                data: chartData.miningIncome.tax_waived || [],
+                backgroundColor: 'rgba(160, 160, 160, 0.7)',
+                borderColor: 'rgba(160, 160, 160, 1)',
                 borderWidth: 1
             },
             {

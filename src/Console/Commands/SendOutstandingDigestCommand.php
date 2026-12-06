@@ -112,7 +112,7 @@ class SendOutstandingDigestCommand extends Command
             $byCharacter = [];
 
             foreach ($taxes as $tax) {
-                $owed = (float) $tax->amount_owed;
+                $owed = $tax->getAmountDue();
                 $paid = (float) ($tax->amount_paid ?? 0);
                 $outstanding = $tax->getRemainingBalance();
 

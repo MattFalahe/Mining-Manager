@@ -7,6 +7,7 @@ use MiningManager\Models\MiningLedgerMonthlySummary;
 use MiningManager\Models\MiningLedgerDailySummary;
 use MiningManager\Models\MiningEvent;
 use MiningManager\Models\EventMiningRecord;
+use MiningManager\Models\Setting;
 use MiningManager\Services\Configuration\SettingsManagerService;
 use MiningManager\Services\TypeIdRegistry;
 use Seat\Eveapi\Models\Sde\SolarSystem;
@@ -29,6 +30,12 @@ class LedgerSummaryService
 
     /** Moon ore classes, as the ledger stamps them (moon_r4 to moon_r64). */
     public const MOON_CLASSES = ['r4', 'r8', 'r16', 'r32', 'r64'];
+
+    /** The first day a summary keeps the mining its tax figures leave out. */
+    public const LEFT_OUT_FROM_KEY = 'ledger.left_out_counted_from';
+
+    /** LEFT_OUT_FROM_KEY once read, so a run building many days reads it once. */
+    protected ?Carbon $leftOutFrom = null;
 
     /**
      * What the members' view can be narrowed to, as the Performance Charts
@@ -191,7 +198,7 @@ class LedgerSummaryService
 
     protected function buildDailySummary(int $characterId, string $date): MiningLedgerDailySummary
     {
-        [$keys, $attributes] = $this->dailySummaryFor($characterId, $date);
+        [$keys, $attributes] = $this->dailySummaryFor($characterId, $date, true);
 
         return MiningLedgerDailySummary::updateOrCreate($keys, $attributes);
     }
@@ -208,7 +215,7 @@ class LedgerSummaryService
         $callerContext = $this->settingsService->getActiveCorporation();
 
         try {
-            return $this->dailySummaryFor($characterId, $date)[1];
+            return $this->dailySummaryFor($characterId, $date, false)[1];
         } finally {
             $this->settingsService->setActiveCorporation($callerContext);
         }
@@ -217,9 +224,11 @@ class LedgerSummaryService
     /**
      * A day's summary as [the row it belongs in, what it holds].
      *
+     * @param bool $saving whether the summary will be stored, which is what
+     *                     may stamp the first day left-out mining is kept
      * @return array{0: array<string, mixed>, 1: array<string, mixed>}
      */
-    protected function dailySummaryFor(int $characterId, string $date): array
+    protected function dailySummaryFor(int $characterId, string $date, bool $saving = false): array
     {
         $dateCarbon = Carbon::parse($date);
 
@@ -250,6 +259,9 @@ class LedgerSummaryService
                     'abyssal_ore_value' => 0,
                     'triglavian_ore_value' => 0,
                     'ore_types' => [],
+                    'left_out_quantity' => 0,
+                    'left_out_value' => 0,
+                    'left_out_ores' => null,
                     'is_finalized' => !$dateCarbon->isSameMonth(now()),
                 ],
             ];
@@ -325,6 +337,14 @@ class LedgerSummaryService
         $abyssalOreValue = 0;
         $triglavianOreValue = 0;
 
+        // What the tax rules leave out of the day, such as a member's mining
+        // at another corporation's refinery, kept beside it for the pages that
+        // show what a pilot mined. Not on a day before the update that started
+        // keeping it, however often that day is rebuilt, so those pages show
+        // the past as they always did.
+        $keepLeftOut = $dateCarbon->copy()->startOfDay()->gte($this->leftOutCountedFrom($saving));
+        $leftOut = [];
+
         foreach ($oreEntries as $entry) {
             $typeId = $entry->type_id;
             $quantity = $entry->total_quantity;
@@ -344,8 +364,24 @@ class LedgerSummaryService
                 $moonOwnerCorpId ? (int) $moonOwnerCorpId : null
             );
 
+            $leaveOut = function (string $reason) use (&$leftOut, $keepLeftOut, $typeId, $oreName, $category, $moonRarity, $source, $quantity, $value) {
+                if ($keepLeftOut) {
+                    $leftOut[] = [
+                        'type_id' => (int) $typeId,
+                        'ore_name' => $oreName,
+                        'category' => $category,
+                        'moon_rarity' => $moonRarity,
+                        'source' => $source,
+                        'reason' => $reason,
+                        'quantity' => (float) $quantity,
+                        'total_value' => round((float) $value, 2),
+                    ];
+                }
+            };
+
             if ($rule !== null) {
-                if ($this->profileLeavesOut($rule, $source) !== null) {
+                if (($reason = $this->profileLeavesOut($rule, $source)) !== null) {
+                    $leaveOut($reason);
                     continue;
                 }
 
@@ -355,6 +391,7 @@ class LedgerSummaryService
                 // Before tax profiles: observer data only from the Moon Owner's
                 // structures, all of it taxed as the Moon Owner taxes it.
                 if ((int) $entryCorporationId !== (int) ($moonOwnerCorpId ?? 0)) {
+                    $leaveOut('other_refinery');
                     continue; // Skip entries from other corps' observers (e.g. Mount Othrys)
                 }
                 if ($moonOwnerCorpId) {
@@ -372,6 +409,7 @@ class LedgerSummaryService
                     !empty($homeCorporationIds)
                     && !in_array((int) $characterCorpId, $homeCorporationIds, true)
                 )) {
+                    $leaveOut('not_member');
                     continue; // Character not in SeAT or not in any configured corp — skip
                 }
                 $this->settingsService->setActiveCorporation((int) $characterCorpId);
@@ -526,9 +564,110 @@ class LedgerSummaryService
                 'abyssal_ore_value' => $abyssalOreValue,
                 'triglavian_ore_value' => $triglavianOreValue,
                 'ore_types' => $oreBreakdown,
+                'left_out_quantity' => array_sum(array_column($leftOut, 'quantity')),
+                'left_out_value' => round(array_sum(array_column($leftOut, 'total_value')), 2),
+                'left_out_ores' => $leftOut ?: null,
                 'is_finalized' => $isFinalized,
             ],
         ];
+    }
+
+    /**
+     * The first day whose summary keeps the mining its tax figures leave out.
+     *
+     * Stamped the first time a summary is stored after the update that added
+     * it, so every day before keeps nothing there and the pages that show
+     * what a pilot mined show those days as they always did. A preview that
+     * stores nothing doesn't stamp it.
+     */
+    public function leftOutCountedFrom(bool $stamp = false): Carbon
+    {
+        if ($this->leftOutFrom !== null) {
+            return $this->leftOutFrom->copy();
+        }
+
+        $stored = Setting::where('key', self::LEFT_OUT_FROM_KEY)
+            ->whereNull('corporation_id')
+            ->orderBy('id')
+            ->value('value');
+
+        if ($stored) {
+            try {
+                $this->leftOutFrom = Carbon::parse($stored)->startOfDay();
+
+                return $this->leftOutFrom->copy();
+            } catch (\Throwable $e) {
+                Log::warning('LedgerSummaryService: ' . self::LEFT_OUT_FROM_KEY . ' unreadable, keeping left-out mining from today', [
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+
+        $today = Carbon::today();
+
+        if (!$stamp) {
+            return $today;
+        }
+
+        Setting::setValue(self::LEFT_OUT_FROM_KEY, $today->toDateString(), 'string', null);
+        $this->leftOutFrom = $today;
+
+        return $today->copy();
+    }
+
+    /**
+     * The mining the daily summaries keep beside their tax figures, for the
+     * pages that show what a pilot mined to add to the summaries' own totals,
+     * split into the same ore groups as the summaries' value columns.
+     *
+     * Days on the same footing as whereBetween('date', [$from, $to]), or from
+     * $from on when $to is null.
+     *
+     * @param array<int, int|string> $characterIds
+     * @param callable|null $keyOf fn (MiningLedgerDailySummary $day): string, the
+     *                             key a day adds up under, or null for one total under ''
+     * @return array<string, array{value: float, quantity: float, moon: float, regular: float, ice: float, gas: float, abyssal: float, triglavian: float}>
+     */
+    public function leftOutTotals(array $characterIds, $from, $to = null, ?callable $keyOf = null): array
+    {
+        $none = ['value' => 0.0, 'quantity' => 0.0, 'moon' => 0.0, 'regular' => 0.0, 'ice' => 0.0, 'gas' => 0.0, 'abyssal' => 0.0, 'triglavian' => 0.0];
+        $totals = $keyOf === null ? ['' => $none] : [];
+
+        foreach (array_chunk(array_values(array_unique(array_map('intval', $characterIds))), 1000) as $chunk) {
+            $days = MiningLedgerDailySummary::whereIn('character_id', $chunk)
+                ->where('left_out_value', '>', 0)
+                ->when($to !== null, fn ($query) => $query->whereBetween('date', [$from, $to]))
+                ->when($to === null, fn ($query) => $query->where('date', '>=', $from))
+                ->get(['character_id', 'date', 'left_out_ores']);
+
+            foreach ($days as $day) {
+                $key = $keyOf ? (string) $keyOf($day) : '';
+                $totals[$key] ??= $none;
+
+                foreach ((array) $day->left_out_ores as $ore) {
+                    $value = (float) ($ore['total_value'] ?? 0);
+                    $totals[$key]['value'] += $value;
+                    $totals[$key]['quantity'] += (float) ($ore['quantity'] ?? 0);
+                    $totals[$key][self::oreGroupOf($ore['category'] ?? null)] += $value;
+                }
+            }
+        }
+
+        return $totals;
+    }
+
+    /**
+     * The summaries' value column an ore category adds up in: moon, ice,
+     * gas, abyssal, triglavian, or regular for everything else, as a day's
+     * summary sorts its own entries.
+     */
+    public static function oreGroupOf(?string $category): string
+    {
+        if ($category !== null && str_starts_with($category, 'moon_')) {
+            return 'moon';
+        }
+
+        return in_array($category, ['ice', 'gas', 'abyssal', 'triglavian'], true) ? $category : 'regular';
     }
 
     /**

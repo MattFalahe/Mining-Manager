@@ -41,6 +41,12 @@ class MiningTax extends Model
     public const WRITTEN_OFF_STATUSES = ['waived', 'exempted'];
 
     /**
+     * Shares of a bill, in percent, that can be waived while the rest is
+     * still collected. Waiving 100% is a whole waive: status waived.
+     */
+    public const PART_WAIVE_SHARES = [25, 50, 75];
+
+    /**
      * tax_profile on a bill billed by the Global profile. A bill billed by a
      * configured corporation's profile holds that corporation's id, and one
      * from before tax profiles holds nothing.
@@ -50,21 +56,68 @@ class MiningTax extends Model
     private static bool $recordsTaxProfile = false;
     private static int $recordsTaxProfileCheckedAt = 0;
 
+    private static bool $recordsWriteOff = false;
+    private static int $recordsWriteOffCheckedAt = 0;
+
+    private static bool $recordsPartWaiver = false;
+    private static int $recordsPartWaiverCheckedAt = 0;
+
     protected static function booted(): void
     {
+        // When and by whom a bill was let off goes with the status however
+        // it gets there: Waive, Change Status, or anything else that saves
+        // the bill. A bill open again was not let off, so what said it was
+        // comes off with the status.
+        static::saving(function (MiningTax $tax) {
+            if (!$tax->isDirty('status') || !self::recordsWriteOff()) {
+                return;
+            }
+
+            $writtenOff = in_array($tax->status, self::WRITTEN_OFF_STATUSES, true);
+            $wasWrittenOff = in_array($tax->getOriginal('status'), self::WRITTEN_OFF_STATUSES, true);
+
+            if ($writtenOff && !$wasWrittenOff) {
+                // A bill waived in part already says who waived that part,
+                // when and why. Letting off the whole bill is a new decision,
+                // so it takes the place of those unless the caller set them.
+                $tax->written_off_at = $tax->isDirty('written_off_at') ? $tax->written_off_at : Carbon::now();
+                $tax->written_off_by = $tax->isDirty('written_off_by') ? $tax->written_off_by : (auth()->check() ? auth()->id() : null);
+
+                if (!$tax->isDirty('written_off_reason')) {
+                    $tax->written_off_reason = null;
+                }
+
+                // The part waived is inside the whole bill let off now.
+                if (self::recordsPartWaiver()) {
+                    $tax->waived_amount = null;
+                }
+            } elseif (!$writtenOff && $wasWrittenOff) {
+                $tax->written_off_at = null;
+                $tax->written_off_by = null;
+                $tax->written_off_reason = null;
+            }
+        });
+
         // A bill paid off is announced once, when its status turns paid,
         // however the money came: the wallet, held credit, Mark as Paid,
         // Change Status or the bulk mark. A bill let off is announced when
-        // it turns waived or exempted. All of them save the bill.
+        // it turns waived or exempted, and one that was either and is open
+        // again when it turns unpaid, partial or overdue. All of them save
+        // the bill.
         static::updated(function (MiningTax $tax) {
             if (!$tax->wasChanged('status')) {
                 return;
             }
 
+            $was = $tax->getOriginal('status');
+
             if ($tax->status === 'paid') {
                 ManagerCoreEvents::taxPaid($tax);
             } elseif (in_array($tax->status, self::WRITTEN_OFF_STATUSES, true)) {
                 ManagerCoreEvents::taxWrittenOff($tax);
+            } elseif (($was === 'paid' || in_array($was, self::WRITTEN_OFF_STATUSES, true))
+                && in_array($tax->status, ['unpaid', 'partial', 'overdue'], true)) {
+                ManagerCoreEvents::taxReopened($tax, (string) $was);
             }
         });
     }
@@ -92,6 +145,10 @@ class MiningTax extends Model
         'due_date',
         'triggered_by',
         'tax_profile',
+        'written_off_at',
+        'written_off_by',
+        'written_off_reason',
+        'waived_amount',
     ];
 
     /**
@@ -110,6 +167,8 @@ class MiningTax extends Model
         'paid_at' => 'datetime',
         'last_reminder_sent' => 'datetime',
         'reminder_count' => 'integer',
+        'written_off_at' => 'datetime',
+        'waived_amount' => 'decimal:2',
     ];
 
     /**
@@ -138,6 +197,163 @@ class MiningTax extends Model
         }
 
         return self::$recordsTaxProfile;
+    }
+
+    /**
+     * Whether bills record who let them off yet, asked again after a while
+     * for the same reason as recordsTaxProfile().
+     */
+    public static function recordsWriteOff(): bool
+    {
+        if (!self::$recordsWriteOff && time() - self::$recordsWriteOffCheckedAt >= 30) {
+            self::$recordsWriteOffCheckedAt = time();
+
+            try {
+                self::$recordsWriteOff = Schema::hasColumn('mining_taxes', 'written_off_at');
+            } catch (\Throwable $e) {
+                self::$recordsWriteOff = false;
+            }
+        }
+
+        return self::$recordsWriteOff;
+    }
+
+    /**
+     * Whether bills can be waived in part yet, asked again after a while for
+     * the same reason as recordsTaxProfile().
+     */
+    public static function recordsPartWaiver(): bool
+    {
+        if (!self::$recordsPartWaiver && time() - self::$recordsPartWaiverCheckedAt >= 30) {
+            self::$recordsPartWaiverCheckedAt = time();
+
+            try {
+                self::$recordsPartWaiver = Schema::hasColumn('mining_taxes', 'waived_amount');
+            } catch (\Throwable $e) {
+                self::$recordsPartWaiver = false;
+            }
+        }
+
+        return self::$recordsPartWaiver;
+    }
+
+    /**
+     * The money columns a bill needs loaded to say what is due and what is
+     * left on it, for queries that pick their columns.
+     *
+     * @return array<int, string>
+     */
+    public static function moneyColumns(): array
+    {
+        return self::recordsPartWaiver()
+            ? ['amount_owed', 'amount_paid', 'waived_amount']
+            : ['amount_owed', 'amount_paid'];
+    }
+
+    /**
+     * getAmountDue() as SQL, for sums the database does: what a bill is for
+     * less any part waived.
+     */
+    public static function amountDueSql(string $table = ''): string
+    {
+        $prefix = $table !== '' ? $table . '.' : '';
+
+        return self::recordsPartWaiver()
+            ? "({$prefix}amount_owed - COALESCE({$prefix}waived_amount, 0))"
+            : "{$prefix}amount_owed";
+    }
+
+    /**
+     * Whether the bill was let off, waived or exempted.
+     */
+    public function isWrittenOff(): bool
+    {
+        return in_array($this->status, self::WRITTEN_OFF_STATUSES, true);
+    }
+
+    /**
+     * What was let off on the bill, whole or in part.
+     *
+     * Let off whole: the bill less what is still paid on it. Letting a bill
+     * off moves what was paid to the member's balance, so that is usually
+     * the whole bill. A payment quoting a let-off bill's code goes to the
+     * member's balance, not the bill, so this never moves afterwards.
+     *
+     * Waived in part: the part waived. The rest is still being collected.
+     */
+    public function getWrittenOffAmount(): float
+    {
+        if ($this->isWrittenOff()) {
+            return max(0.0, round((float) $this->amount_owed - (float) ($this->amount_paid ?? 0), 2));
+        }
+
+        return $this->getPartWaived();
+    }
+
+    /**
+     * ISK of the bill waived while the rest is still collected. Nothing on a
+     * bill let off whole: all of it is let off there.
+     */
+    public function getPartWaived(): float
+    {
+        if ($this->isWrittenOff()) {
+            return 0.0;
+        }
+
+        return min((float) $this->amount_owed, max(0.0, round((float) ($this->waived_amount ?? 0), 2)));
+    }
+
+    /**
+     * Whether part of the bill was waived and the rest is still collected.
+     */
+    public function isPartWaived(): bool
+    {
+        return $this->getPartWaived() > 0;
+    }
+
+    /**
+     * The share of the bill waived in part, in whole percent, or null when
+     * none was.
+     */
+    public function getPartWaivedShare(): ?int
+    {
+        $owed = (float) $this->amount_owed;
+        $waived = $this->getPartWaived();
+
+        if ($waived <= 0 || $owed <= 0) {
+            return null;
+        }
+
+        return (int) round($waived / $owed * 100);
+    }
+
+    /**
+     * What the member is asked to pay on the bill: what it was for less any
+     * part waived. Everything that decides whether a bill is settled, and
+     * how much a payment can put on it, goes by this rather than amount_owed.
+     */
+    public function getAmountDue(): float
+    {
+        return max(0.0, round((float) $this->amount_owed - $this->getPartWaived(), 2));
+    }
+
+    /**
+     * Take $moved off what is paid on the bill, without saving it, and say
+     * what is left paid. A bill with nothing left paid has no payment date
+     * or payment either.
+     */
+    public function takeOffPaid(float $moved): float
+    {
+        $left = round(max(0.0, (float) ($this->amount_paid ?? 0) - $moved), 2);
+
+        $this->amount_paid = $left;
+
+        if ($left <= 0) {
+            $this->paid_at = null;
+            $this->transaction_id = null;
+        }
+
+        return $left;
     }
 
     /**
@@ -430,14 +646,15 @@ class MiningTax extends Model
     }
 
     /**
-     * What is still to pay: the bill less everything paid against it.
+     * What is still to pay: what is due on the bill less everything paid
+     * against it.
      *
      * Never negative. Anything paid beyond the bill is held as account credit,
      * not owed back on the bill.
      */
     public function getRemainingBalance(): float
     {
-        return max(0.0, round((float) $this->amount_owed - (float) ($this->amount_paid ?? 0), 2));
+        return max(0.0, round($this->getAmountDue() - (float) ($this->amount_paid ?? 0), 2));
     }
 
     /**
@@ -445,18 +662,20 @@ class MiningTax extends Model
      */
     public function isFullyPaid()
     {
-        return $this->amount_paid >= $this->amount_owed;
+        return (float) $this->amount_paid >= $this->getAmountDue();
     }
 
     /**
-     * Get payment percentage.
+     * How much of what is due has been paid, in percent.
      */
     public function getPaymentPercentage()
     {
-        if ($this->amount_owed <= 0) {
+        $due = $this->getAmountDue();
+
+        if ($due <= 0) {
             return 100;
         }
 
-        return ($this->amount_paid / $this->amount_owed) * 100;
+        return ((float) $this->amount_paid / $due) * 100;
     }
 }
