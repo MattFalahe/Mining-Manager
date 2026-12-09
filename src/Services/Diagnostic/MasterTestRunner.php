@@ -959,7 +959,7 @@ class MasterTestRunner
         }
 
         $total = MoonExtraction::count();
-        $active = MoonExtraction::whereNotIn('status', ['cancelled', 'expired', 'archived'])->count();
+        $active = MoonExtraction::whereNotIn('status', [...\MiningManager\Models\MoonExtraction::NEVER_PULLED, 'expired', 'archived'])->count();
         $futureChunks = MoonExtraction::where('chunk_arrival_time', '>', Carbon::now())->count();
 
         if ($total === 0) {

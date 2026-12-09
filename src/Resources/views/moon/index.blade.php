@@ -441,6 +441,10 @@
                                             <span class="badge badge-dark" title="Director cancelled this extraction before chunk arrival">
                                                 <i class="fas fa-ban"></i> Cancelled
                                             </span>
+                                        @elseif($history->final_status === 'transferred')
+                                            <span class="badge badge-dark" title="{{ trans('mining-manager::moons.handed_over_title') }}">
+                                                <i class="fas fa-exchange-alt"></i> {{ trans('mining-manager::moons.transferred') }}
+                                            </span>
                                         @else
                                             <span class="badge badge-{{
                                                 $history->final_status === 'fractured' ? 'success' :

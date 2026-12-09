@@ -50,9 +50,9 @@ class ChunkMining
      */
     public static function mined($extraction): array
     {
-        // Cancelled extractions never had a chunk to mine. Any ledger
-        // activity in the window belongs to a different extraction.
-        if ($extraction->status === 'cancelled') {
+        // Cancelled and handed over extractions never had a chunk for us to
+        // mine. Any ledger activity in the window belongs to a different one.
+        if (in_array($extraction->status, \MiningManager\Models\MoonExtraction::NEVER_PULLED, true)) {
             return [
                 'total_value' => 0,
                 'total_miners' => 0,

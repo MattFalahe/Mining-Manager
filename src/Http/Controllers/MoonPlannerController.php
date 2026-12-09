@@ -756,7 +756,7 @@ class MoonPlannerController extends Controller
         // an archived cancelled one could stand in for a plan it never kept.
         $extractions = MoonExtraction::where('corporation_id', $corporationId)
             ->whereBetween('chunk_arrival_time', [$rangeStart, $rangeEnd])
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->orderBy('chunk_arrival_time')
             ->get();
         MoonExtraction::loadDisplayNames($extractions);
@@ -766,7 +766,7 @@ class MoonPlannerController extends Controller
         // chunk already arrived + got archived doesn't vanish from the planner.
         $history = \MiningManager\Models\MoonExtractionHistory::where('corporation_id', $corporationId)
             ->whereBetween('chunk_arrival_time', [$rangeStart, $rangeEnd])
-            ->where('final_status', '!=', 'cancelled')
+            ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->orderBy('chunk_arrival_time')
             ->get();
         MoonExtraction::loadDisplayNames($history);

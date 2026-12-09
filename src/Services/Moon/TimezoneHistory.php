@@ -229,7 +229,7 @@ class TimezoneHistory
     protected function chunks(int $corporationId, Carbon $now): array
     {
         $live = MoonExtraction::where('corporation_id', $corporationId)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('chunk_arrival_time')
             ->where('chunk_arrival_time', '<=', $now)
             ->get();
@@ -244,7 +244,7 @@ class TimezoneHistory
         }
 
         $archived = MoonExtractionHistory::where('corporation_id', $corporationId)
-            ->where('final_status', '!=', 'cancelled')
+            ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('chunk_arrival_time')
             ->where('chunk_arrival_time', '<=', $now)
             ->get();

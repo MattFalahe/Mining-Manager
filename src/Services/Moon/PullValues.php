@@ -212,14 +212,14 @@ class PullValues
         $candidates = [];
 
         $live = MoonExtraction::whereIn('structure_id', $structureIds)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('ore_composition')
             ->whereNotNull('extraction_start_time')
             ->orderByDesc('chunk_arrival_time')
             ->get(['structure_id', 'extraction_start_time', 'chunk_arrival_time', 'ore_composition']);
 
         $archived = MoonExtractionHistory::whereIn('structure_id', $structureIds)
-            ->where('final_status', '!=', 'cancelled')
+            ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('ore_composition')
             ->whereNotNull('extraction_start_time')
             ->orderByDesc('chunk_arrival_time')

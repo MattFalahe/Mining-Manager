@@ -115,7 +115,7 @@ class CheckExtractionArrivalsCommand extends Command
                 // updateExtractionStatuses via the update-extractions cron) marks
                 // rows whose director cancelled them in-game. No point firing a
                 // "moon chunk ready" notification for a cancelled extraction.
-                ->where('status', '!=', 'cancelled');
+                ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED);
 
             if ($moonOwnerCorpId !== null) {
                 $query->where('corporation_id', $moonOwnerCorpId);
@@ -281,7 +281,7 @@ class CheckExtractionArrivalsCommand extends Command
                 ->where('chunk_arrival_time', '<=', $now)
                 ->where('chunk_arrival_time', '>=', $now->copy()->subHours(MoonDrillingRigs::LONGEST_CHUNK_HOURS + 2))
                 ->where('unstable_warning_sent', false)
-                ->whereNotIn('status', ['cancelled', 'expired']);
+                ->whereNotIn('status', [...\MiningManager\Models\MoonExtraction::NEVER_PULLED, 'expired']);
 
             if ($moonOwnerCorpId !== null) {
                 $unstableQuery->where('corporation_id', $moonOwnerCorpId);

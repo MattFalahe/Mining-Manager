@@ -61,12 +61,13 @@ class ValidateLifecycleIntegrityCommand extends Command
      * Statuses we DON'T validate:
      *
      *   - cancelled: operator-applied; cannot be derived from time
+     *   - transferred: the refinery was handed over before the chunk arrived
      *   - fractured: legacy/transient marker no longer in active use
      *
      * Everything else (extracting / ready / expired) is derivable from
      * the chunk_arrival_time + fractured_at + natural_decay_time fields.
      */
-    private const NON_VALIDATABLE_STATUSES = ['cancelled', 'fractured'];
+    private const NON_VALIDATABLE_STATUSES = ['cancelled', 'transferred', 'fractured'];
 
     public function handle(): int
     {

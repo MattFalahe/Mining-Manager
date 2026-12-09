@@ -21,6 +21,13 @@ class MoonExtraction extends Model
     protected $table = 'moon_extractions';
 
     /**
+     * Pulls whose chunk never came to us: cancelled in game, or still on its
+     * way when the refinery was handed to a corporation this install does
+     * not follow ('transferred').
+     */
+    public const NEVER_PULLED = ['cancelled', 'transferred'];
+
+    /**
      * The attributes that are mass assignable.
      *
      * @var array
@@ -395,14 +402,15 @@ class MoonExtraction extends Model
 
     /**
      * Get the effective status including unstable state.
-     * Returns: 'cancelled', 'extracting', 'ready', 'unstable', 'expired'
+     * Returns: 'cancelled', 'transferred', 'extracting', 'ready', 'unstable', 'expired'
      */
     public function getEffectiveStatus(): string
     {
-        // The times below are the pull's original plan. A cancelled pull never
-        // arrives, so going by them would show it on its way, then ready.
-        if ($this->status === 'cancelled') {
-            return 'cancelled';
+        // The times below are the pull's original plan. A cancelled or handed
+        // over pull never arrives for us, so going by them would show it on
+        // its way, then ready.
+        if (in_array($this->status, self::NEVER_PULLED, true)) {
+            return $this->status;
         }
 
         // If expired (past auto-fracture time)
@@ -432,14 +440,14 @@ class MoonExtraction extends Model
      * 2 hour tail. Whether each one really has depends on its rig, which is
      * isExpired()'s call; markExpired() puts the two together.
      *
-     * Cancelled extractions are left as they are. They never had a chunk, and
-     * the archive takes them through a path of their own.
+     * Cancelled and handed over extractions are left as they are. They never
+     * had a chunk, and the archive takes them through a path of their own.
      */
     public function scopeExpiredByTime($query)
     {
         $earliest = Carbon::now()->subHours(MoonDrillingRigs::BASE_READY_HOURS + MoonDrillingRigs::UNSTABLE_HOURS);
 
-        return $query->whereNotIn('status', ['expired', 'fractured', 'cancelled'])
+        return $query->whereNotIn('status', ['expired', 'fractured', ...self::NEVER_PULLED])
             ->where(function ($q) use ($earliest) {
                 $q->where('fractured_at', '<', $earliest)
                     ->orWhere('chunk_arrival_time', '<', $earliest);

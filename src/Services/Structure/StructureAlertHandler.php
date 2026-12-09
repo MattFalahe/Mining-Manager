@@ -20,6 +20,10 @@ use Carbon\Carbon;
  *   - extraction_lost     — destroyed flavor
  *                           (structure destroyed, chunk gone for good)
  *
+ * The transferred flavor sends nothing: StructureTransfers keeps the
+ * transfer, closes or moves the pull still on its way, and settles the
+ * mining done up to it.
+ *
  * Only fires when both Manager Core AND Structure Manager are installed.
  * Registered as a capability via PluginBridge in the service provider
  * (see MiningManagerServiceProvider::boot), and the EventBus subscription
@@ -112,12 +116,19 @@ class StructureAlertHandler
             return;
         }
 
+        // A transfer matters whether or not a pull is running: it is kept,
+        // and the mining up to it is settled later in the ledger run.
+        if ($flavor === 'transferred') {
+            app(StructureTransfers::class)->record($payload);
+            return;
+        }
+
         // Find the active extraction on this structure.
         // Window: chunk_arrival within the longest a chunk can last, rig
         // included, plus some slack. Cancelled/expired are out.
         $extraction = MoonExtraction::query()
             ->where('structure_id', $structureId)
-            ->whereNotIn('status', ['cancelled', 'expired'])
+            ->whereNotIn('status', [...MoonExtraction::NEVER_PULLED, 'expired'])
             ->where('chunk_arrival_time', '>', Carbon::now()->subHours(MoonDrillingRigs::LONGEST_CHUNK_HOURS + 2))
             ->orderBy('chunk_arrival_time', 'desc')
             ->first();
@@ -251,6 +262,7 @@ class StructureAlertHandler
             'structure.alert.armor_reinforced' => 'armor_reinforced',
             'structure.alert.hull_reinforced' => 'hull_reinforced',
             'structure.alert.destroyed' => 'destroyed',
+            'structure.alert.transferred' => 'transferred',
             default => null,
         };
     }

@@ -656,6 +656,16 @@ class MoonExtractionService
                     ->first();
 
                 if ($existing) {
+                    // A pull handed over with its refinery comes back when a
+                    // corporation this install follows reports the refinery
+                    // now. The corporation it left can still have the row in
+                    // SeAT for a while, so it has to be a different one.
+                    if ($existing->status === 'transferred'
+                        && (int) $structure->corporation_id !== (int) $existing->corporation_id) {
+                        $existing->update(['status' => 'extracting', 'corporation_id' => $structure->corporation_id]);
+                        Log::info("Mining Manager: extraction {$existing->id} came back with its refinery to corporation {$structure->corporation_id}");
+                    }
+
                     // A chunk priced at its fracture keeps the ore it was
                     // priced from, along with the price.
                     $final = $existing->valueIsFinal();
@@ -674,7 +684,7 @@ class MoonExtractionService
                         'moon_id' => $data['moon_id'] ?? null,
                     ] + ($final ? [] : ['ore_composition' => $data['ore_composition'] ?? null]));
 
-                    if ($onItsWay && $existing->status !== 'cancelled') {
+                    if ($onItsWay && !in_array($existing->status, MoonExtraction::NEVER_PULLED, true)) {
                         $existing->update([
                             'moon_rigs' => $refineries->rigSnapshot((int) $structure->structure_id, $existing->moon_rigs),
                         ]);
@@ -803,7 +813,7 @@ class MoonExtractionService
      * the expiry point, which flipped every chunk to `status='expired'`
      * about 3 hours after arrival — even though the chunk had 50 more
      * hours of mineable life ahead of it. Downstream filters
-     * (`whereNotIn('status', ['cancelled', 'expired'])`) then excluded
+     * (`whereNotIn('status', [...\MiningManager\Models\MoonExtraction::NEVER_PULLED, 'expired'])`) then excluded
      * the row from `moon_arrival` re-checks, `moon_chunk_unstable`
      * warning evaluation, and analytics roll-ups. This is why
      * unstable-warning notifications never fired in production.
@@ -827,9 +837,10 @@ class MoonExtractionService
     {
         // Cancelled is final. SeAT keeps the extraction row after the game
         // drops it, so a re-import must not bring it back to life and set off
-        // the cancellation notification all over again.
-        if ($existing && $existing->status === 'cancelled') {
-            return 'cancelled';
+        // the cancellation notification all over again. A pull handed over
+        // with its refinery stays closed the same way.
+        if ($existing && in_array($existing->status, MoonExtraction::NEVER_PULLED, true)) {
+            return $existing->status;
         }
 
         $now = Carbon::now();
@@ -1217,7 +1228,7 @@ class MoonExtractionService
     protected function warnAboutUnannouncedArrivals(Carbon $now): int
     {
         $unannounced = MoonExtraction::where('notification_sent', false)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->where('chunk_arrival_time', '>=', $now->copy()->subHours(6))
             ->where('chunk_arrival_time', '<=', $now->copy()->subMinutes(30));
 

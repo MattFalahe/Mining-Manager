@@ -305,7 +305,7 @@ class ValueProjection
     protected function actuals(int $corporationId, Carbon $from, Carbon $to, ?array $structureIds = null)
     {
         $live = MoonExtraction::where('corporation_id', $corporationId)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('chunk_arrival_time')
             ->whereBetween('chunk_arrival_time', [$from, $to])
             ->when($structureIds !== null, fn ($q) => $q->whereIn('structure_id', $structureIds))
@@ -318,7 +318,7 @@ class ValueProjection
         }
 
         $archived = MoonExtractionHistory::where('corporation_id', $corporationId)
-            ->where('final_status', '!=', 'cancelled')
+            ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('chunk_arrival_time')
             ->whereBetween('chunk_arrival_time', [$from, $to])
             ->when($structureIds !== null, fn ($q) => $q->whereIn('structure_id', $structureIds))

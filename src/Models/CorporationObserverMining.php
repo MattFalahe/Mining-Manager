@@ -144,14 +144,24 @@ class CorporationObserverMining extends Model
     }
     
     /**
-     * Get the structure owner's corporation ID via the observer.
-     * The SeAT observer_data table does not have corporation_id directly —
-     * it must be resolved from the observer (corporation_industry_mining_observers).
+     * The corporation that owned the refinery when it sent this report.
+     *
+     * A refinery reports only to its owner, and SeAT keeps each report under
+     * the corporation that read it. The refinery's own row in SeAT follows
+     * whoever owns it now, and goes when it leaves the corporations SeAT
+     * follows, so reading the owner from there moved mining done before a
+     * transfer to the new owner, or to no one. Rows without a corporation of
+     * their own still fall back to it.
      *
      * @return int|null
      */
     public function getCorporationIdAttribute(): ?int
     {
+        $reportedBy = $this->attributes['corporation_id'] ?? null;
+        if ($reportedBy) {
+            return (int) $reportedBy;
+        }
+
         return $this->observer?->corporation_id;
     }
 

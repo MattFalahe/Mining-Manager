@@ -519,7 +519,7 @@ class DiagnosticController extends Controller
                 ->leftJoin('universe_moon_contents as c', 'c.moon_id', '=', 'e.moon_id')
                 ->whereNotNull('e.moon_id')
                 ->whereNull('c.moon_id')
-                ->where('e.status', '!=', 'cancelled')
+                ->whereNotIn('e.status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
                 ->distinct()
                 ->pluck('e.moon_id')
                 ->map(fn ($id) => (int) $id)

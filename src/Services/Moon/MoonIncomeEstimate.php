@@ -172,7 +172,7 @@ class MoonIncomeEstimate
             if (Schema::hasTable('moon_extraction_history')) {
                 $moon = DB::table('moon_extraction_history')
                     ->where('moon_id', $moonId)
-                    ->where('final_status', '<>', 'cancelled')
+                    ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
                     ->orderByDesc('chunk_arrival_time')
                     ->limit(self::MOON_CHUNKS)
                     ->pluck('completion_percentage');
@@ -181,7 +181,7 @@ class MoonIncomeEstimate
                 }
 
                 $query = DB::table('moon_extraction_history')
-                    ->where('final_status', '<>', 'cancelled');
+                    ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED);
                 if ($corporationId) {
                     $query->where('corporation_id', $corporationId);
                 }

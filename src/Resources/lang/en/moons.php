@@ -16,6 +16,9 @@ return [
     'expired' => 'Expired',
     'fractured' => 'Fractured',
     'cancelled' => 'Cancelled',
+    'transferred' => 'Handed over',
+    'handed_over_to' => 'Handed over to :corporation on :time, before the chunk arrived',
+    'handed_over_title' => 'The refinery went to another corporation before the chunk arrived',
     'past' => 'Past',
     
     // General Terms

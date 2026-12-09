@@ -614,8 +614,8 @@ class PlannerReminders
         $latest = [];
 
         $sources = [
-            MoonExtraction::whereIn('structure_id', $structureIds)->where('status', '!=', 'cancelled'),
-            MoonExtractionHistory::whereIn('structure_id', $structureIds)->where('final_status', '!=', 'cancelled'),
+            MoonExtraction::whereIn('structure_id', $structureIds)->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED),
+            MoonExtractionHistory::whereIn('structure_id', $structureIds)->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED),
         ];
 
         foreach ($sources as $query) {

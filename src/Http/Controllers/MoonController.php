@@ -104,7 +104,7 @@ class MoonController extends Controller
         // planned for, and in its moon's own history. Listed here it reads as
         // one still on its way, next to the pull that replaced it.
         $query = MoonExtraction::with(['structure', 'corporation'])
-            ->where('status', '!=', 'cancelled');
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED);
 
         if ($status !== 'all') {
             // Map 'completed' filter to actual database statuses
@@ -239,8 +239,9 @@ class MoonController extends Controller
             $timeUntilUnstable = Carbon::now()->diffInHours($unstableStart);
         }
 
-        // A cancelled pull keeps its old times, and nothing is coming.
-        if ($extraction->status === 'cancelled') {
+        // A cancelled or handed over pull keeps its old times, and nothing is
+        // coming.
+        if (in_array($extraction->status, MoonExtraction::NEVER_PULLED, true)) {
             $timeUntilArrival = $timeUntilDecay = $timeUntilUnstable = null;
         }
 
@@ -268,7 +269,7 @@ class MoonController extends Controller
 
         $pendingExtractions = MoonExtraction::where('structure_id', $extraction->structure_id)
             ->where('id', '!=', $extraction->id)
-            ->whereIn('status', ['expired', 'fractured', 'cancelled'])
+            ->whereIn('status', ['expired', 'fractured', ...MoonExtraction::NEVER_PULLED])
             ->whereNotIn('chunk_arrival_time', $archivedArrivalTimes)
             ->orderBy('chunk_arrival_time', 'desc')
             ->limit(10)
@@ -364,7 +365,7 @@ class MoonController extends Controller
         $extractions = MoonExtraction::whereBetween('chunk_arrival_time', [
             $windowStart,
             $windowEnd
-        ])->where('status', '!=', 'cancelled')
+        ])->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->with(['structure', 'corporation'])
             ->orderBy('chunk_arrival_time')
             ->get();
@@ -387,7 +388,7 @@ class MoonController extends Controller
         $historyExtractions = MoonExtractionHistory::whereBetween('chunk_arrival_time', [
             $windowStart,
             $windowEnd
-        ])->where('final_status', '!=', 'cancelled')
+        ])->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->orderBy('chunk_arrival_time')
             ->get();
 
@@ -499,7 +500,7 @@ class MoonController extends Controller
             // Cancelled extractions never had a chunk to mine. Any ledger
             // activity in the window belongs to a different (typically
             // rescheduled) extraction — don't attribute it to this one.
-            if ($extraction->status === 'cancelled') {
+            if (in_array($extraction->status, MoonExtraction::NEVER_PULLED, true)) {
                 return $default;
             }
 

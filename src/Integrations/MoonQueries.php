@@ -211,7 +211,7 @@ class MoonQueries
         // sky. Cancelled pulls never come, and a newer pull replaces any
         // older one still listed.
         $current = MoonExtraction::whereIn('structure_id', $ids)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('chunk_arrival_time')
             ->orderByDesc('chunk_arrival_time')
             ->get()
@@ -260,14 +260,14 @@ class MoonQueries
         $from = Carbon::parse($since)->subDays(10);
 
         $live = MoonExtraction::whereIn('structure_id', $structureIds)
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('chunk_arrival_time')
             ->where('chunk_arrival_time', '>=', $from)
             ->where('chunk_arrival_time', '<=', Carbon::now())
             ->get();
 
         $archived = MoonExtractionHistory::whereIn('structure_id', $structureIds)
-            ->where('final_status', '!=', 'cancelled')
+            ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereNotNull('chunk_arrival_time')
             ->where('chunk_arrival_time', '>=', $from)
             ->get();

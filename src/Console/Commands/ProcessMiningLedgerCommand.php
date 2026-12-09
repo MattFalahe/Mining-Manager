@@ -20,6 +20,8 @@ use MiningManager\Http\Controllers\DashboardController;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use MiningManager\Services\OreClassifier;
+use MiningManager\Services\Structure\StructureTransfers;
+use Seat\Eveapi\Models\Universe\UniverseStructure;
 
 class ProcessMiningLedgerCommand extends Command
 {
@@ -60,6 +62,21 @@ class ProcessMiningLedgerCommand extends Command
         $recalculate = $this->option('recalculate');
         $cutoffDate = Carbon::now()->subDays($days);
 
+        // Refineries that changed hands. The mining up to each transfer that
+        // the refinery never reported is settled from the pilots' own ledgers
+        // (see StructureTransfers) and taxed below with the refinery's reports.
+        $transfers = app(StructureTransfers::class);
+        try {
+            $settledNow = $transfers->settleDue();
+            if ($settledNow > 0) {
+                $this->info('🔁 Settled ' . number_format($settledNow) . ' units mined at refineries before they changed hands');
+            }
+        } catch (\Throwable $e) {
+            Log::warning('Mining Manager: settling refineries that changed hands failed: ' . $e->getMessage());
+        }
+        $settledMining = $transfers->settledMining($cutoffDate);
+        $settledSeen = [];
+
         // Use corporation settings for tax rates (per structure-owner corporation)
         $settingsService = app(SettingsManagerService::class);
         $this->info("💰 Tax rates: per structure-owner corporation from settings (multi-corp support)");
@@ -82,7 +99,7 @@ class ProcessMiningLedgerCommand extends Command
 
         $totalEntries = $query->count();
 
-        if ($totalEntries === 0) {
+        if ($totalEntries === 0 && !$settledMining) {
             $this->warn('⚠️  No observer mining data found for the specified criteria.');
             $this->line('');
             $this->info('Make sure:');
@@ -176,14 +193,16 @@ class ProcessMiningLedgerCommand extends Command
             // A refinery has many reports, and a sort left with ties is free to
             // order them differently for each page, so without the id a run
             // reads some reports twice and never reaches others.
-            $query->orderBy('observer_id')->orderBy('id')->chunk(500, function ($chunk) use (
-                $settingsService, $summaries, $recalculate, $cutoffDate,
+            $processChunk = function ($chunk) use (
+                $settingsService, $summaries, $recalculate, $cutoffDate, $settledMining,
                 &$processed, &$updated, &$skipped, &$errors,
                 &$uniqueObserverIds, &$uniqueCharacterIds, &$totalQuantity,
                 &$touchedPairsMap, &$jackpotCheckEntries, &$billedSkips, &$lateArrivals,
-                $progressBar
+                &$settledSeen, $progressBar
             ) {
-            $byObserver = $chunk->groupBy('observer_id');
+            // By refinery and by the corporation that read each report, which
+            // is the corporation that owned the refinery when it reported.
+            $byObserver = $chunk->groupBy(fn ($entry) => $entry->observer_id . '|' . $entry->corporation_id);
 
             foreach ($byObserver as $obsId => $entries) {
                 // Resolve structure owner corporation from observer relationship
@@ -205,6 +224,17 @@ class ProcessMiningLedgerCommand extends Command
                 if (OreClassifier::isIgnored((int) $entry->type_id)) {
                     $progressBar->advance();
                     continue;
+                }
+
+                // A refinery that changed hands reports at least what the
+                // pilots' own ledgers showed up to the transfer, settled by
+                // StructureTransfers, where its report came to less.
+                $settledKey = $entry->observer_id . '|' . $entry->character_id . '|'
+                    . Carbon::parse($entry->last_updated)->toDateString() . '|' . $entry->type_id;
+                if (isset($settledMining[$settledKey]) && !isset($settledSeen[$settledKey])
+                    && (int) $settledMining[$settledKey]->corporation_id === (int) $entry->corporation_id) {
+                    $entry->quantity = max((int) $entry->quantity, $settledMining[$settledKey]->quantity);
+                    $settledSeen[$settledKey] = true;
                 }
 
                 // Track aggregates for summary
@@ -303,6 +333,17 @@ class ProcessMiningLedgerCommand extends Command
                         ->where('type_id', $entry->type_id)
                         ->where('observer_id', $entry->observer_id)
                         ->first();
+
+                    // A report another corporation read first stays with it:
+                    // that one owned the refinery when the mining was reported.
+                    // Only a refinery handed between two corporations SeAT
+                    // follows is read by both.
+                    if ($existing && $existing->corporation_id && $structureCorpId
+                        && (int) $existing->corporation_id !== (int) $structureCorpId) {
+                        $skipped++;
+                        $progressBar->advance();
+                        continue;
+                    }
 
                     if ($existing && $billed) {
                         // This row was on the bill, so the value and tax it was
@@ -434,7 +475,53 @@ class ProcessMiningLedgerCommand extends Command
                 }
                 } // end inner foreach (entries per observer)
             } // end outer foreach (observers in chunk)
-            }); // end chunk callback
+            }; // end chunk callback
+
+            $query->orderBy('observer_id')->orderBy('id')->chunk(500, $processChunk);
+
+            // Settled mining with no report left for that pilot, day and ore
+            // goes in as one: either the refinery never reported it, or SeAT
+            // has deleted its reports since, which it does once the refinery
+            // leaves the corporation's list. A row that already holds more is
+            // left as it is, even by --recalculate.
+            $unreported = collect();
+            foreach ($settledMining as $settledKey => $line) {
+                if (isset($settledSeen[$settledKey])
+                    || ($observerId && (int) $line->observer_id !== (int) $observerId)
+                    || ($characterId && (int) $line->character_id !== (int) $characterId)) {
+                    continue;
+                }
+                $settledSeen[$settledKey] = true;
+
+                $holds = MiningLedger::where('observer_id', $line->observer_id)
+                    ->where('character_id', $line->character_id)
+                    ->where('date', $line->date)
+                    ->where('type_id', $line->type_id)
+                    ->value('quantity');
+                if ($holds !== null && (int) $holds > (int) $line->quantity) {
+                    continue;
+                }
+
+                $entry = new CorporationObserverMining();
+                $entry->setRawAttributes([
+                    'corporation_id' => (int) $line->corporation_id,
+                    'observer_id' => (int) $line->observer_id,
+                    'character_id' => (int) $line->character_id,
+                    'type_id' => (int) $line->type_id,
+                    'last_updated' => $line->date . ' 00:00:00',
+                    'quantity' => (int) $line->quantity,
+                ]);
+                $structure = new UniverseStructure();
+                $structure->setRawAttributes([
+                    'structure_id' => (int) $line->observer_id,
+                    'solar_system_id' => (int) $line->solar_system_id,
+                ]);
+                $entry->setRelation('structure', $structure);
+                $unreported->push($entry);
+            }
+            if ($unreported->isNotEmpty()) {
+                $processChunk($unreported);
+            }
 
             // (No DB::commit — per the no-outer-transaction comment above,
             // each per-entry write committed independently as it ran. The
@@ -759,7 +846,7 @@ class ProcessMiningLedgerCommand extends Command
                 $candidates = MoonExtraction::where('structure_id', $observerId)
                     ->where('chunk_arrival_time', '<=', $entryDate->copy()->endOfDay())
                     ->where('chunk_arrival_time', '>=', $entryDate->copy()->subHours($lookback)->startOfDay())
-                    ->whereNotIn('status', ['cancelled', 'expired'])
+                    ->whereNotIn('status', [...\MiningManager\Models\MoonExtraction::NEVER_PULLED, 'expired'])
                     ->where(function ($q) {
                         $q->where('is_jackpot', false)
                           ->orWhere(function ($q2) {
@@ -794,7 +881,7 @@ class ProcessMiningLedgerCommand extends Command
                     } else {
                         $latest = $diag->first();
                         $reason = match (true) {
-                            in_array($latest->status, ['cancelled', 'expired'], true)
+                            in_array($latest->status, [...MoonExtraction::NEVER_PULLED, 'expired'], true)
                                 => "latest extraction status={$latest->status} (chunk_arrival={$latest->chunk_arrival_time})",
                             $latest->is_jackpot && $latest->jackpot_verified === true
                                 => "already flagged + verified jackpot — no re-broadcast",

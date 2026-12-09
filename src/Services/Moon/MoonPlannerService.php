@@ -155,7 +155,7 @@ class MoonPlannerService
 
         $live = MoonExtraction::where('structure_id', $structureId)
             ->whereNotNull('chunk_arrival_time')
-            ->whereNotIn('status', ['cancelled'])
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->pluck('chunk_arrival_time');
 
         return $historical->merge($live)
@@ -328,7 +328,7 @@ class MoonPlannerService
         // is fine; we only warn about DIFFERENT moons clustering.
         $extractions = MoonExtraction::where('corporation_id', $corporationId)
             ->whereBetween('chunk_arrival_time', [$windowStart, $windowEnd])
-            ->whereNotIn('status', ['cancelled', 'expired'])
+            ->whereNotIn('status', [...\MiningManager\Models\MoonExtraction::NEVER_PULLED, 'expired'])
             ->when($structureId, fn ($q) => $q->where('structure_id', '!=', $structureId))
             ->get();
         MoonExtraction::loadDisplayNames($extractions);
@@ -461,12 +461,12 @@ class MoonPlannerService
 
         $live = MoonExtraction::where('corporation_id', $corporationId)
             ->when($structureIds !== null, fn ($q) => $q->whereIn('structure_id', $structureIds))
-            ->where('status', '!=', 'cancelled')
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereBetween('chunk_arrival_time', [$wideFrom, $wideTo])
             ->get();
         $archived = MoonExtractionHistory::where('corporation_id', $corporationId)
             ->when($structureIds !== null, fn ($q) => $q->whereIn('structure_id', $structureIds))
-            ->where('final_status', '!=', 'cancelled')
+            ->whereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->whereBetween('chunk_arrival_time', [$wideFrom, $wideTo])
             ->get();
 
@@ -712,12 +712,12 @@ class MoonPlannerService
     protected function existingActualTimes(int $structureId, bool $withArchivedCancelled = false): Collection
     {
         $live = MoonExtraction::where('structure_id', $structureId)
-            ->whereNotIn('status', ['cancelled'])
+            ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ->pluck('chunk_arrival_time');
 
         $history = MoonExtractionHistory::where('structure_id', $structureId)
             ->when(!$withArchivedCancelled, fn ($query) => $query->where(
-                fn ($query) => $query->whereNull('final_status')->orWhere('final_status', '!=', 'cancelled')
+                fn ($query) => $query->whereNull('final_status')->orWhereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
             ))
             ->pluck('chunk_arrival_time');
 
@@ -836,7 +836,7 @@ class MoonPlannerService
 
             $match = MoonExtraction::where('structure_id', $plan->structure_id)
                 ->whereBetween('chunk_arrival_time', [$windowStart, $windowEnd])
-                ->whereNotIn('status', ['cancelled'])
+                ->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)
                 ->orderByRaw('ABS(TIMESTAMPDIFF(MINUTE, chunk_arrival_time, ?))', [$plan->planned_arrival_time])
                 ->first();
 

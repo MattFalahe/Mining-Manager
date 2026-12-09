@@ -538,7 +538,7 @@ class MoonAnalyticsService
      */
     public function getAvailableExtractions(?Carbon $month = null): Collection
     {
-        $query = MoonExtraction::where('status', '!=', 'cancelled');
+        $query = MoonExtraction::whereNotIn('status', MoonExtraction::NEVER_PULLED);
 
         if ($month) {
             $query->whereMonth('chunk_arrival_time', $month->month)
@@ -577,12 +577,12 @@ class MoonAnalyticsService
         // Active extractions whose chunk arrived in this month
         $active = MoonExtraction::where(function ($q) use ($monthStart, $monthEnd) {
             $q->whereBetween('chunk_arrival_time', [$monthStart, $monthEnd]);
-        })->where('status', '!=', 'cancelled')->get();
+        })->whereNotIn('status', \MiningManager\Models\MoonExtraction::NEVER_PULLED)->get();
 
         // Historical extractions for this month
         $history = MoonExtractionHistory::where(function ($q) use ($monthStart, $monthEnd) {
             $q->whereBetween('chunk_arrival_time', [$monthStart, $monthEnd]);
-        })->where(fn ($q) => $q->whereNull('final_status')->orWhere('final_status', '!=', 'cancelled'))->get();
+        })->where(fn ($q) => $q->whereNull('final_status')->orWhereNotIn('final_status', \MiningManager\Models\MoonExtraction::NEVER_PULLED))->get();
 
         // Merge, preferring history (has more complete data) by deduplicating on structure_id + extraction_start_time
         $seen = [];

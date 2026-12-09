@@ -67,7 +67,7 @@
             @endcan
 
             {{-- An event on this refinery, over the days the chunk's belt can last; moon managers too, when the Events settings let them --}}
-            @if ($extraction->status !== 'cancelled' && $extraction->chunk_arrival_time && app(\MiningManager\Services\Events\EventAccess::class)->canCreate(auth()->user()))
+            @if (!in_array($extraction->status, \MiningManager\Models\MoonExtraction::NEVER_PULLED, true) && $extraction->chunk_arrival_time && app(\MiningManager\Services\Events\EventAccess::class)->canCreate(auth()->user()))
                 <a href="{{ route('mining-manager.events.create', ['refinery' => $extraction->structure_id, 'arrival' => $extraction->chunk_arrival_time->toDateString()]) }}" class="btn btn-mm-primary">
                     <i class="fas fa-calendar-plus"></i> {{ trans('mining-manager::events.make_event') }}
                 </a>
@@ -146,6 +146,12 @@
                         }}">
                             {{ trans('mining-manager::moons.' . $effectiveStatus) }}
                         </span>
+                        @if($effectiveStatus === 'transferred')
+                            @php $handedOver = app(\MiningManager\Services\Structure\StructureTransfers::class)->describeHandOver($extraction); @endphp
+                            @if($handedOver)
+                                <small class="text-muted d-block mt-1"><i class="fas fa-exchange-alt"></i> {{ $handedOver }}</small>
+                            @endif
+                        @endif
                     </div>
                 </div>
                 <div class="card-body">
@@ -653,6 +659,10 @@
                                             @if($record->final_status === 'cancelled')
                                                 <span class="badge badge-dark" title="Director cancelled this extraction before chunk arrival">
                                                     <i class="fas fa-ban"></i> Cancelled
+                                                </span>
+                                            @elseif($record->final_status === 'transferred')
+                                                <span class="badge badge-dark" title="{{ trans('mining-manager::moons.handed_over_title') }}">
+                                                    <i class="fas fa-exchange-alt"></i> {{ trans('mining-manager::moons.transferred') }}
                                                 </span>
                                             @else
                                                 <span class="badge badge-{{

@@ -92,7 +92,7 @@ class ArchiveOldExtractionsCommand extends Command
                           ->where('natural_decay_time', '<', $cutoffDate);
                 })
                 ->orWhere(function ($inner) use ($cutoffDate) {
-                    $inner->where('status', 'cancelled')
+                    $inner->whereIn('status', MoonExtraction::NEVER_PULLED)
                           ->where('updated_at', '<', $cutoffDate);
                 });
             })
