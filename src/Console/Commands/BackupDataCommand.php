@@ -45,6 +45,8 @@ class BackupDataCommand extends Command
         'mining_manager_moon_claims',
         'mining_manager_moon_watchlist',
         'metenox_cargo_alert_state',
+        'mining_manager_structure_transfers',
+        'mining_manager_transfer_mining',
         'mining_ledger',
         'mining_ledger_daily_summaries',
         'mining_ledger_monthly_summaries',
