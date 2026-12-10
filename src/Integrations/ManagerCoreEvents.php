@@ -170,6 +170,10 @@ class ManagerCoreEvents
      */
     public static function jackpotDetected(MoonExtraction $extraction): void
     {
+        if ($extraction->isHandedOver()) {
+            return;
+        }
+
         self::publish('mining.jackpot_detected', [
             'extraction_id' => $extraction->id,
             'moon_id' => $extraction->moon_id ?? null,

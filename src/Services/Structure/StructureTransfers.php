@@ -21,7 +21,10 @@ use MiningManager\Services\TypeIdRegistry;
  *  2. A pull that had not arrived yet goes with the refinery. When the new
  *     owner is a corporation this install tracks, the pull moves to it.
  *     Otherwise it is closed as handed over, and the plans for the refinery
- *     from then on are cancelled.
+ *     from then on are cancelled. A chunk that arrived before stays in the
+ *     record, but nothing more is sent about it (see
+ *     MoonExtraction::scopeNotHandedOver()), and the refinery leaves the
+ *     planner and its reminders (handedAway()).
  *  3. The mining up to the transfer is settled. A refinery reports only to
  *     its owner, so whatever the pilots mined there after SeAT last read its
  *     report and before it left reaches SeAT only through their own ledgers.
@@ -424,6 +427,48 @@ class StructureTransfers
     }
 
     /**
+     * Of these refineries, the ones the corporation has handed to someone
+     * else, by the newest transfer kept for each. SeAT goes on listing a
+     * refinery under its old owner until it next reads the corporation's
+     * structures, and nothing should plan it or remind the old owner about it
+     * meanwhile.
+     *
+     * SeAT drops a structure the corporation no longer owns, so a listing
+     * created after a transfer means the refinery came back, whether or not
+     * that second transfer reached us.
+     *
+     * @param int[] $structureIds
+     * @return int[]
+     */
+    public function handedAway(int $corporationId, array $structureIds): array
+    {
+        if (!$structureIds || !$this->ready()) {
+            return [];
+        }
+
+        $listedSince = DB::table('corporation_structures')
+            ->where('corporation_id', $corporationId)
+            ->whereIn('structure_id', $structureIds)
+            ->pluck('created_at', 'structure_id');
+
+        $newOwner = [];
+        $rows = DB::table(self::TRANSFERS)
+            ->whereIn('structure_id', $structureIds)
+            ->where('transferred_at', '<=', Carbon::now())
+            ->orderBy('transferred_at')
+            ->get(['structure_id', 'transferred_at', 'to_corporation_id']);
+        foreach ($rows as $row) {
+            $listed = $listedSince[$row->structure_id] ?? null;
+            if ($listed && Carbon::parse($listed)->gt(Carbon::parse($row->transferred_at))) {
+                continue;
+            }
+            $newOwner[(int) $row->structure_id] = $row->to_corporation_id ? (int) $row->to_corporation_id : null;
+        }
+
+        return array_keys(array_filter($newOwner, fn ($to) => $to !== $corporationId));
+    }
+
+    /**
      * Whether this install follows a corporation's refineries.
      */
     public function tracks(int $corporationId): bool
@@ -432,11 +477,19 @@ class StructureTransfers
             || DB::table('corporation_industry_mining_observers')->where('corporation_id', $corporationId)->exists();
     }
 
+    /**
+     * Whether the transfer tables are there yet (migration 000047).
+     */
+    public static function recorded(): bool
+    {
+        static $recorded = null;
+
+        return $recorded ??= Schema::hasTable(self::TRANSFERS) && Schema::hasTable(self::MINING);
+    }
+
     private function ready(): bool
     {
-        static $ready = null;
-
-        return $ready ??= Schema::hasTable(self::TRANSFERS) && Schema::hasTable(self::MINING);
+        return self::recorded();
     }
 
     private function parseMoment($raw): ?Carbon

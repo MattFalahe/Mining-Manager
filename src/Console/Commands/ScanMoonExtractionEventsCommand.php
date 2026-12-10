@@ -76,6 +76,9 @@ class ScanMoonExtractionEventsCommand extends Command
                     $q->whereNotNull('fractured_at')
                       ->orWhere('chunk_arrival_time', '<=', Carbon::now());
                 })
+                // Once the refinery has changed hands its chunk's later
+                // stages are the new owner's, not ours to announce.
+                ->notHandedOver()
                 ->orderBy('chunk_arrival_time')
                 ->limit($limit)
                 ->get();

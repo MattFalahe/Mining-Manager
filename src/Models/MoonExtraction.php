@@ -7,6 +7,7 @@ use Seat\Eveapi\Models\Corporation\CorporationInfo;
 use MiningManager\Models\Concerns\ChunkLifecycle;
 use MiningManager\Services\Moon\MoonDrillingRigs;
 use MiningManager\Services\Moon\MoonOreHelper;
+use MiningManager\Services\Structure\StructureTransfers;
 use Carbon\Carbon;
 
 class MoonExtraction extends Model
@@ -502,6 +503,44 @@ class MoonExtraction extends Model
     public function scopeJackpot($query)
     {
         return $query->where('is_jackpot', true);
+    }
+
+    /**
+     * Scope: leave out chunks whose refinery went to another corporation
+     * after the pull began. A chunk that arrived before the transfer stays in
+     * the record and the analytics, but what would still follow it (going
+     * unstable, its stage events, a jackpot ping, a threat to the refinery)
+     * is the new owner's business now. A pull moved to a corporation this
+     * install follows carries that corporation, so it stays in.
+     */
+    public function scopeNotHandedOver($query)
+    {
+        if (!StructureTransfers::recorded()) {
+            return $query;
+        }
+
+        $table = $this->getTable();
+
+        return $query->whereNotExists(function ($transfer) use ($table) {
+            $transfer->selectRaw('1')
+                ->from(StructureTransfers::TRANSFERS . ' as handed_over')
+                ->whereColumn('handed_over.structure_id', "{$table}.structure_id")
+                ->whereColumn('handed_over.transferred_at', '>=', "{$table}.extraction_start_time")
+                ->where('handed_over.transferred_at', '<=', Carbon::now())
+                ->where(function ($owner) use ($table) {
+                    $owner->whereNull('handed_over.to_corporation_id')
+                        ->orWhereColumn('handed_over.to_corporation_id', '!=', "{$table}.corporation_id");
+                });
+        });
+    }
+
+    /**
+     * Whether the refinery went to another corporation after this pull began.
+     */
+    public function isHandedOver(): bool
+    {
+        return StructureTransfers::recorded()
+            && static::whereKey($this->getKey())->notHandedOver()->doesntExist();
     }
 
     /**

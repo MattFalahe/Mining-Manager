@@ -8,6 +8,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use MiningManager\Models\MoonExtraction;
 use MiningManager\Models\MoonExtractionHistory;
+use MiningManager\Services\Structure\StructureTransfers;
 use Seat\Eveapi\Models\Corporation\CorporationStructure;
 
 /**
@@ -75,6 +76,10 @@ class RefineryService
      * Drilling row really has no drill. Its state does not matter here: an
      * offline drill is still fitted and comes back when the power does.
      *
+     * A refinery handed to another corporation is left out from the moment
+     * the transfer is known, although SeAT lists it under the old owner until
+     * it next reads the corporation's structures.
+     *
      * Each structure comes back with a resolved `moon_id`. SeAT's
      * corporation_structures table has no such column, so callers reading
      * `$refinery->moon_id` straight off the model silently got null forever
@@ -94,6 +99,19 @@ class RefineryService
 
         if ($refineries->isEmpty()) {
             return $refineries;
+        }
+
+        $handedAway = app(StructureTransfers::class)->handedAway(
+            $corporationId,
+            $refineries->pluck('structure_id')->map(fn ($id) => (int) $id)->all()
+        );
+        if ($handedAway) {
+            $refineries = $refineries
+                ->reject(fn ($refinery) => in_array((int) $refinery->structure_id, $handedAway, true))
+                ->values();
+            if ($refineries->isEmpty()) {
+                return $refineries;
+            }
         }
 
         $drilled = DB::table('corporation_structure_services')

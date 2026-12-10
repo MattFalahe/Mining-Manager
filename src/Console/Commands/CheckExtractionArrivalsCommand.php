@@ -281,7 +281,10 @@ class CheckExtractionArrivalsCommand extends Command
                 ->where('chunk_arrival_time', '<=', $now)
                 ->where('chunk_arrival_time', '>=', $now->copy()->subHours(MoonDrillingRigs::LONGEST_CHUNK_HOURS + 2))
                 ->where('unstable_warning_sent', false)
-                ->whereNotIn('status', [...\MiningManager\Models\MoonExtraction::NEVER_PULLED, 'expired']);
+                ->whereNotIn('status', [...\MiningManager\Models\MoonExtraction::NEVER_PULLED, 'expired'])
+                // A chunk that arrived before its refinery changed hands is
+                // the new owner's to warn about.
+                ->notHandedOver();
 
             if ($moonOwnerCorpId !== null) {
                 $unstableQuery->where('corporation_id', $moonOwnerCorpId);

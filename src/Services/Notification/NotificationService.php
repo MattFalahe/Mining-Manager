@@ -1675,6 +1675,15 @@ class NotificationService
      */
     public function sendJackpotDetected(array $data): array
     {
+        // A chunk whose refinery has since changed hands is the new owner's
+        // to mine, so sending pilots to it helps nobody.
+        if (!empty($data['extraction_id'])) {
+            $extraction = \MiningManager\Models\MoonExtraction::find((int) $data['extraction_id']);
+            if ($extraction && $extraction->isHandedOver()) {
+                return ['skipped' => true, 'reason' => 'handed_over'];
+            }
+        }
+
         if (!isset($data['description'])) {
             $data['description'] = isset($data['reported_by'])
                 ? 'A jackpot moon extraction has been reported by a fleet member. Will be verified automatically when mining data arrives.'

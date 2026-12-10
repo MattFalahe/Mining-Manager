@@ -129,6 +129,7 @@ class StructureAlertHandler
         $extraction = MoonExtraction::query()
             ->where('structure_id', $structureId)
             ->whereNotIn('status', [...MoonExtraction::NEVER_PULLED, 'expired'])
+            ->notHandedOver()
             ->where('chunk_arrival_time', '>', Carbon::now()->subHours(MoonDrillingRigs::LONGEST_CHUNK_HOURS + 2))
             ->orderBy('chunk_arrival_time', 'desc')
             ->first();
