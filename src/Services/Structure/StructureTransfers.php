@@ -205,13 +205,7 @@ class StructureTransfers
         $systemId = $transfer->solar_system_id ? (int) $transfer->solar_system_id : null;
         $at = Carbon::parse($transfer->transferred_at, 'UTC');
 
-        // Only a refinery that reported to the corporation it left, in the
-        // ledger or in SeAT's copies while it still has them.
-        $reportedToFrom = $from !== null && (
-            DB::table('mining_ledger')->where('observer_id', $structureId)->where('corporation_id', $from)->whereNull('deleted_at')->exists()
-            || DB::table('corporation_industry_mining_observer_data')->where('observer_id', $structureId)->where('corporation_id', $from)->exists()
-        );
-        if (!$reportedToFrom || $systemId === null) {
+        if ($from === null || $systemId === null) {
             return $settled(0);
         }
 
@@ -223,6 +217,17 @@ class StructureTransfers
             ->orderByDesc('chunk_arrival_time')
             ->first();
         if (!$extraction) {
+            return $settled(0);
+        }
+
+        // Only a refinery of the corporation it left: that corporation ran
+        // the chunk, or the refinery reported to it, in the ledger or in
+        // SeAT's copies. SeAT can drop a refinery and its reports before any
+        // ledger run has read them, so the chunk alone is enough.
+        $wasFroms = (int) $extraction->corporation_id === $from
+            || DB::table('mining_ledger')->where('observer_id', $structureId)->where('corporation_id', $from)->whereNull('deleted_at')->exists()
+            || DB::table('corporation_industry_mining_observer_data')->where('observer_id', $structureId)->where('corporation_id', $from)->exists();
+        if (!$wasFroms) {
             return $settled(0);
         }
 
