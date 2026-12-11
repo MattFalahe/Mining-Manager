@@ -452,4 +452,21 @@ class SourceTest extends TestCase
             );
         }
     }
+
+    /**
+     * tests/composer.json lets Carbon 2 install past two advisories: these
+     * calls take quadratic time in the length of the string they are given.
+     * That is only safe while Mining Manager never makes them, since a format
+     * or duration typed by a user could then stall a request.
+     */
+    public function test_nothing_calls_the_carbon_parsers_its_tests_install_past(): void
+    {
+        foreach (self::files('.php') as $path) {
+            $this->assertDoesNotMatchRegularExpression(
+                '/(?:isoFormat|translatedFormat|fromString|parseFromLocale)\s*\(|CarbonInterval::make\s*\(/',
+                file_get_contents($path),
+                substr($path, strlen(self::SRC)) . ' calls a Carbon parser that is slow on a long string'
+            );
+        }
+    }
 }

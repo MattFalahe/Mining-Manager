@@ -7,6 +7,14 @@
         "phpunit/phpunit": "^10.5"
     },
     "config": {
-        "sort-packages": true
+        "sort-packages": true,
+        "policy": {
+            "advisories": {
+                "ignore-id": {
+                    "PKSA-f7y1-63y2-26n7": "Quadratic time in isoFormat() and translatedFormat() on a long format string. No Carbon 2 release is outside it, and SeAT 5 runs Carbon 2 through Laravel 10, so the tests run on what production runs. Mining Manager never calls either; SourceTest fails if it starts to.",
+                    "PKSA-4m8w-st5d-6d84": "Quadratic time in CarbonInterval::fromString() on a long duration string. Same reasoning: no Carbon 2 release is outside it, and Mining Manager never calls it; SourceTest fails if it starts to."
+                }
+            }
+        }
     }
 }
