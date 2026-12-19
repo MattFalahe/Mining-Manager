@@ -946,6 +946,8 @@
                     </div>
                 </div>
 
+                @include('mining-manager::help.partials.partner-card')
+
                 {{-- Version Status — installed vs latest on Packagist.
                      Ported from Structure Manager / SeAT Broadcast (same
                      VersionChecker pattern); shape is stable so subsequent
