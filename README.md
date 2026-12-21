@@ -313,6 +313,7 @@ They cover the sums and rules, and read the source for what would otherwise only
 - **Issues**: [GitHub Issues](https://github.com/MattFalahe/Mining-Manager/issues)
 - **Wiki**: [Documentation & Screenshots](https://github.com/MattFalahe/Mining-Manager/wiki)
 - **In-App Help**: Full documentation under **Help & Documentation** in the plugin's sidebar
+- **Support my work**: I'm an EVE Online Partner. If you buy something in the [EVE Online store](https://store.eveonline.com/), enter my creator code `MATTFALAHE` at checkout. It costs you nothing extra and supports my plugins.
 
 ## License
 

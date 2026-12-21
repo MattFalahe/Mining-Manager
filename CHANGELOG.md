@@ -17,7 +17,7 @@ All notable changes to Mining Manager will be documented in this file.
 
 ### Help
 
-- **Help says how to support my work.** I'm an EVE Online Partner, and the Overview has my creator code for the EVE Online store.
+- **Help and the README say how to support my work.** I'm an EVE Online Partner, and Help's Overview and the README have my creator code for the EVE Online store.
 
 ## [3.0.1] - 2026-12-06 - The Ecosystem Era: Eclipse, Fixes and Improvements
 
